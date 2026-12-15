@@ -327,12 +327,78 @@ export const socActions = {
   },
 };
 
+export const DEFAULT_CGRA_ARCH = {
+  rows: 4,
+  cols: 4,
+  ctrl_mem_items: 64,
+  topology: 'mesh',
+  fu_types: ['add', 'sub', 'mul', 'shft', 'logic', 'cmp', 'phi', 'sel', 'ld', 'st'],
+  tile_overrides: {},
+};
+
+export const DEFAULT_GEMMINI_ARCH = {
+  meshRows: 16,
+  meshCols: 16,
+  sp_capacity_kb: 128,
+  acc_capacity_kb: 64,
+  dataflow: 'WS',
+  loop_conv: true,
+};
+
+export function getCgraArch(inst) {
+  return {
+    ...DEFAULT_CGRA_ARCH,
+    ...(inst?.arch || {}),
+    tile_overrides: { ...(inst?.arch?.tile_overrides || {}) },
+  };
+}
+
+export function getGemminiArch(inst) {
+  return {
+    ...DEFAULT_GEMMINI_ARCH,
+    ...(inst?.arch || {}),
+  };
+}
+
+/**
+ * Serialize a VectorCGRA instance's microarchitecture to CGRA-Flow compatible arch.yaml.
+ */
+export function toCgraArchYaml(instanceName, inst, spec) {
+  const arch = getCgraArch(inst);
+  const archObj = {
+    architecture: {
+      name: `${instanceName}_vectorcgra`,
+      version: '1.0',
+    },
+    cgra_defaults: {
+      rows: arch.rows,
+      columns: arch.cols,
+      ctrl_mem_items: arch.ctrl_mem_items,
+      topology: arch.topology,
+      data_nbits: spec.interface?.data_nbits ?? 32,
+      data_mem_size_global: spec.memory?.data_mem_size_global ?? 128,
+      num_banks_per_cgra: spec.memory?.num_banks_per_cgra ?? 8,
+      functional_units: arch.fu_types,
+    },
+    ...(Object.keys(arch.tile_overrides).length > 0
+      ? { tile_overrides: arch.tile_overrides }
+      : {}),
+  };
+  return yaml.dump(archObj, { indent: 2, lineWidth: 100, noRefs: true });
+}
+
 /**
  * Serialize SoC spec into clean CGRA-SoC compatible YAML.
  */
 export function toSocYaml(spec) {
   const out = deepClone(spec);
   if (out.communication) {
+    if (out.communication.instances) {
+      for (const inst of Object.values(out.communication.instances)) {
+        // Keep UI-only microarchitecture detail in arch.yaml export, not soc.yaml
+        delete inst.arch;
+      }
+    }
     if (out.communication.buffers && Object.keys(out.communication.buffers).length === 0) {
       delete out.communication.buffers;
     }
