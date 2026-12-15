@@ -76,6 +76,7 @@ export function normalizeSocSpec(raw) {
     buffers: {},
     stages: [],
     dependencies: [],
+    fusion_groups: [],
     ...(spec.communication || {}),
   };
 
@@ -165,19 +166,32 @@ export function computeMemoryMap(spec) {
 // --- Pure Action Dispatchers (Agent/MCP-friendly) ---
 
 export const socActions = {
-  addInstance(spec, type) {
+  addInstance(spec, type, pos = null) {
     const next = deepClone(spec);
     const catalog = IP_CATALOG[type] || IP_CATALOG.cgra;
     const instances = next.communication.instances;
     let idx = 0;
     while (instances[`${type}${idx}`]) idx++;
     const name = `${type}${idx}`;
-    instances[name] = deepClone(catalog.defaultParams);
+    instances[name] = {
+      ...deepClone(catalog.defaultParams),
+      ...(pos ? { pos } : {}),
+    };
     if (catalog.supportsBufferSlots && catalog.defaultBufferSlots > 0) {
       next.communication.buffer_slots = next.communication.buffer_slots || {};
       next.communication.buffer_slots[name] = catalog.defaultBufferSlots;
     }
     return { spec: next, createdId: name };
+  },
+
+  moveInstance(spec, instanceName, pos) {
+    const next = deepClone(spec);
+    if (!next.communication.instances[instanceName]) return next;
+    next.communication.instances[instanceName].pos = {
+      x: Math.round(pos.x),
+      y: Math.round(pos.y),
+    };
+    return next;
   },
 
   removeInstance(spec, instanceName) {
@@ -337,12 +351,73 @@ export const socActions = {
   },
 
   /**
-   * Amoeba Taskflow -> SoC IP mapper:
-   * - fuse = false: spreads tasks across matching IPs (round-robin) for max parallelism
-   * - fuse = true:  fuses compatible tasks onto shared IP instances (e.g., conv1+projection -> gemmini0,
-   *                 relu+add -> cgra0) to cut inter-IP DMA traffic & save silicon area.
+   * Fuse two tasks (draggedTask dropped onto targetTask) into a single Amoeba Fusion Group.
+   * All tasks in the group share the target task's IP endpoint (if assigned).
    */
-  amoebaAutoMap(spec, { fuse = false } = {}) {
+  fuseTasks(spec, sourceTask, targetTask) {
+    if (!sourceTask || !targetTask || sourceTask === targetTask) return spec;
+    const next = deepClone(spec);
+    const groups = next.communication.fusion_groups || [];
+
+    const srcIdx = groups.findIndex((g) => g.tasks.includes(sourceTask));
+    const dstIdx = groups.findIndex((g) => g.tasks.includes(targetTask));
+
+    if (srcIdx !== -1 && srcIdx === dstIdx) return spec; // already fused together
+
+    let mergedTasks = [];
+    if (srcIdx !== -1 && dstIdx !== -1) {
+      mergedTasks = Array.from(new Set([...groups[dstIdx].tasks, ...groups[srcIdx].tasks]));
+      const keep = Math.min(srcIdx, dstIdx);
+      const drop = Math.max(srcIdx, dstIdx);
+      groups[keep] = {
+        ...groups[keep],
+        tasks: mergedTasks,
+      };
+      groups.splice(drop, 1);
+    } else if (dstIdx !== -1) {
+      mergedTasks = Array.from(new Set([...groups[dstIdx].tasks, sourceTask]));
+      groups[dstIdx].tasks = mergedTasks;
+    } else if (srcIdx !== -1) {
+      mergedTasks = Array.from(new Set([...groups[srcIdx].tasks, targetTask]));
+      groups[srcIdx].tasks = mergedTasks;
+    } else {
+      mergedTasks = [targetTask, sourceTask];
+      groups.push({
+        id: `fuse_${Date.now().toString(36)}`,
+        name: `fused(${mergedTasks.join('+')})`,
+        tasks: mergedTasks,
+      });
+    }
+
+    // Align IP assignment across all tasks in the fused group
+    const dstStage = next.communication.stages.find((s) => s.name === targetTask);
+    const srcStage = next.communication.stages.find((s) => s.name === sourceTask);
+    const sharedEndpoint = dstStage?.endpoint || srcStage?.endpoint || '';
+    if (sharedEndpoint) {
+      for (const st of next.communication.stages) {
+        if (mergedTasks.includes(st.name)) {
+          st.endpoint = sharedEndpoint;
+        }
+      }
+    }
+
+    next.communication.fusion_groups = groups;
+    return next;
+  },
+
+  unfuseGroup(spec, groupId) {
+    const next = deepClone(spec);
+    next.communication.fusion_groups = (next.communication.fusion_groups || []).filter(
+      (g) => g.id !== groupId,
+    );
+    return next;
+  },
+
+  /**
+   * Amoeba Taskflow -> SoC IP mapper (respects existing Fusion Groups so fused tasks
+   * land on the same physical IP, while separate tasks can still share an IP via time-multiplexing).
+   */
+  amoebaAutoMap(spec) {
     const next = deepClone(spec);
     const instances = next.communication.instances || {};
     const byType = { gemmini: [], cgra: [], pool: [], aes: [], openfpga: [] };
@@ -353,31 +428,47 @@ export const socActions = {
     const pick = (type) => {
       const list = byType[type];
       if (!list || list.length === 0) return null;
-      if (fuse) return list[0]; // Amoeba task fusion: pack compatible tasks onto primary IP
       const chosen = list[cursors[type] % list.length];
       cursors[type]++;
       return chosen;
     };
 
     const allNames = Object.keys(instances);
-    next.communication.stages = (next.communication.stages || []).map((st) => {
-      const n = (st.name || '').toLowerCase();
-      let target = null;
+    const inferEndpoint = (taskName) => {
+      const n = (taskName || '').toLowerCase();
       if (/conv|gemm|matmul|proj|score|value|qk|fc|linear|mlp/.test(n)) {
-        target = pick('gemmini') || pick('cgra');
-      } else if (/pool/.test(n)) {
-        target = pick('pool') || pick('cgra');
-      } else if (/aes|decrypt|encrypt|cipher/.test(n)) {
-        target = pick('aes') || pick('cgra');
-      } else if (/lut|fpga|bcd|gcd|and|or/.test(n)) {
-        target = pick('openfpga') || pick('cgra');
-      } else {
-        target = pick('cgra') || pick('gemmini');
+        return pick('gemmini') || pick('cgra') || allNames[0] || '';
       }
+      if (/pool/.test(n)) {
+        return pick('pool') || pick('cgra') || allNames[0] || '';
+      }
+      if (/aes|decrypt|encrypt|cipher/.test(n)) {
+        return pick('aes') || pick('cgra') || allNames[0] || '';
+      }
+      if (/lut|fpga|bcd|gcd|and|or/.test(n)) {
+        return pick('openfpga') || pick('cgra') || allNames[0] || '';
+      }
+      return pick('cgra') || pick('gemmini') || allNames[0] || '';
+    };
+
+    // Map each fusion group as a single unit onto one IP
+    const groups = next.communication.fusion_groups || [];
+    const groupEndpoint = new Map();
+    for (const g of groups) {
+      const ep = inferEndpoint(g.tasks[0] || g.name);
+      for (const t of g.tasks) {
+        groupEndpoint.set(t, ep);
+      }
+    }
+
+    next.communication.stages = (next.communication.stages || []).map((st) => {
+      const target = groupEndpoint.has(st.name)
+        ? groupEndpoint.get(st.name)
+        : inferEndpoint(st.name);
       return {
         ...st,
-        endpoint: target || allNames[0] || '',
-        mappedBy: fuse ? 'amoeba-fused' : 'amoeba',
+        endpoint: target,
+        mappedBy: 'amoeba',
       };
     });
     return next;
@@ -452,10 +543,12 @@ export function toSocYaml(spec) {
   if (out.communication) {
     if (out.communication.instances) {
       for (const inst of Object.values(out.communication.instances)) {
-        // Keep UI-only microarchitecture detail in arch.yaml export, not soc.yaml
+        // Keep UI-only microarchitecture detail & canvas coordinates out of soc.yaml
         delete inst.arch;
+        delete inst.pos;
       }
     }
+    delete out.communication.fusion_groups;
     if (out.communication.stages) {
       out.communication.stages = out.communication.stages.map((st) => {
         const clean = { ...st };

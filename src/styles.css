@@ -427,6 +427,62 @@ textarea {
   cursor: grabbing;
 }
 
+@keyframes dataflow-march {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.flow-edge-animated {
+  stroke-dasharray: 6 6;
+  animation: dataflow-march 0.9s linear infinite;
+}
+
+.hw-strip {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hw-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+}
+
+.hw-strip-card {
+  border-radius: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hw-strip-card.unused {
+  opacity: 0.38;
+  filter: grayscale(0.85);
+  background: #0d1320;
+}
+
+.hw-strip-card.unused:hover {
+  opacity: 0.65;
+}
+
+.hw-strip-card.highlighted {
+  box-shadow: 0 0 0 2px #38bdf8;
+}
+
 .add-ip-bar {
   display: flex;
   align-items: center;

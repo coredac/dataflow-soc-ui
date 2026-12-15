@@ -17,14 +17,15 @@ export function validateSocSpec(spec) {
   const bufferSlots = comm.buffer_slots || {};
   const capacity = comm.capacity || {};
 
-  // 1. Hardware combination boundary: CGRA + OpenFPGA concurrent not supported
+  // 1. Hardware combination note: CGRA + OpenFPGA is architecturally valid (TileLink MMIO + RoCC),
+  //    but current CGRA-SoC Chipyard configs do not yet instantiate both together.
   const types = new Set(Object.values(instances).map((i) => i.type));
   if (types.has('cgra') && types.has('openfpga')) {
     diags.push({
-      level: 'error',
-      code: 'CONTRACT_CGRA_OPENFPGA',
+      level: 'warning',
+      code: 'CHIPYARD_CONFIG_PENDING',
       message:
-        'CGRA and OpenFPGA cannot be enabled concurrently in Chipyard (see docs/contracts.md § CGRA + FPGA).',
+        'CGRA + OpenFPGA is architecturally valid (RoCC + TileLink MMIO), but CGRA-SoC does not yet ship a combined Chipyard Scala config (see docs/contracts.md § CGRA + FPGA).',
     });
   }
 

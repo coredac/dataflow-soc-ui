@@ -119,10 +119,13 @@ export default function App() {
               memoryRegions={validation.memoryRegions}
               selection={selection}
               onSelect={setSelection}
-              onAddInstance={(type) => {
-                const { spec: next, createdId } = socActions.addInstance(spec, type);
+              onAddInstance={(type, pos) => {
+                const { spec: next, createdId } = socActions.addInstance(spec, type, pos);
                 setSpec(next);
                 setSelection({ kind: 'instance', id: createdId });
+              }}
+              onMoveInstance={(name, pos) => {
+                setSpec(socActions.moveInstance(spec, name, pos));
               }}
               onRemoveInstance={(name) => {
                 setSpec(socActions.removeInstance(spec, name));
@@ -171,12 +174,18 @@ export default function App() {
                 setSpec(socActions.clearTaskAssignments(socActions.loadRuntimeGraph(spec, graphObj)));
                 setSelection({ kind: 'soc' });
               }}
-              onAmoebaAutoMap={(opts) => {
-                setSpec(socActions.amoebaAutoMap(spec, opts));
+              onAmoebaAutoMap={() => {
+                setSpec(socActions.amoebaAutoMap(spec));
               }}
               onClearAssignments={() => {
                 setSpec(socActions.clearTaskAssignments(spec));
                 setDrillDownTask(null);
+              }}
+              onFuseTasks={(srcTask, dstTask) => {
+                setSpec(socActions.fuseTasks(spec, srcTask, dstTask));
+              }}
+              onUnfuseGroup={(groupId) => {
+                setSpec(socActions.unfuseGroup(spec, groupId));
               }}
               onInspectTaskMapping={(stageName) => {
                 setSelection({ kind: 'stage', id: stageName });
