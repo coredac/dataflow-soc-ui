@@ -3,6 +3,7 @@ import TopBar from './components/TopBar.jsx';
 import HardwareCanvas from './components/HardwareCanvas.jsx';
 import IpDetailDesigner from './components/IpDetailDesigner.jsx';
 import DataflowGraph from './components/DataflowGraph.jsx';
+import TaskMappingView from './components/TaskMappingView.jsx';
 import ContractsYamlTab from './components/ContractsYamlTab.jsx';
 import RunBenchmarksTab from './components/RunBenchmarksTab.jsx';
 import InspectorPanel from './components/InspectorPanel.jsx';
@@ -16,11 +17,16 @@ import {
 } from './core/socModel.js';
 import { validateSocSpec } from './core/validator.js';
 
+function initUnassignedPreset(rawSpec) {
+  return socActions.clearTaskAssignments(normalizeSocSpec(deepClone(rawSpec)));
+}
+
 export default function App() {
   const [activePresetId, setActivePresetId] = useState(SOC_PRESETS[0].id);
-  const [spec, setSpec] = useState(() => normalizeSocSpec(deepClone(SOC_PRESETS[0].spec)));
+  const [spec, setSpec] = useState(() => initUnassignedPreset(SOC_PRESETS[0].spec));
   const [activeTab, setActiveTab] = useState('arch'); // 'arch' | 'dataflow' | 'yaml' | 'run'
-  const [drillDownIp, setDrillDownIp] = useState(null); // instance name when inside IP designer
+  const [drillDownIp, setDrillDownIp] = useState(null);
+  const [drillDownTask, setDrillDownTask] = useState(null);
   const [execMode, setExecMode] = useState('Automatic');
   const [selection, setSelection] = useState({ kind: 'soc' });
 
@@ -38,8 +44,9 @@ export default function App() {
     const found = SOC_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
     setActivePresetId(found.id);
-    setSpec(normalizeSocSpec(deepClone(found.spec)));
+    setSpec(initUnassignedPreset(found.spec));
     setDrillDownIp(null);
+    setDrillDownTask(null);
     setSelection({ kind: 'soc' });
   };
 
@@ -59,6 +66,7 @@ export default function App() {
       const parsed = fromSocYaml(yamlText);
       setSpec(parsed);
       setDrillDownIp(null);
+      setDrillDownTask(null);
       setSelection({ kind: 'soc' });
     } catch (err) {
       alert(`Failed to import YAML: ${err.message}`);
@@ -82,6 +90,7 @@ export default function App() {
         onSelectTab={(tab) => {
           setActiveTab(tab);
           if (tab !== 'arch') setDrillDownIp(null);
+          if (tab !== 'dataflow') setDrillDownTask(null);
         }}
         execMode={execMode}
         onChangeExecMode={setExecMode}
@@ -130,28 +139,47 @@ export default function App() {
         ) : null}
 
         {activeTab === 'dataflow' ? (
-          <DataflowGraph
-            spec={spec}
-            selection={selection}
-            onSelect={setSelection}
-            onAddStage={() => {
-              const { spec: next, createdName } = socActions.addStage(spec);
-              setSpec(next);
-              setSelection({ kind: 'stage', id: createdName });
-            }}
-            onAddDependency={(dep) => {
-              const next = socActions.addDependency(spec, dep);
-              setSpec(next);
-              setSelection({
-                kind: 'dependency',
-                id: next.communication.dependencies.length - 1,
-              });
-            }}
-            onLoadRuntimeGraph={(graphObj) => {
-              setSpec(socActions.loadRuntimeGraph(spec, graphObj));
-              setSelection({ kind: 'soc' });
-            }}
-          />
+          drillDownTask ? (
+            <TaskMappingView
+              stageName={drillDownTask}
+              spec={spec}
+              onBack={() => setDrillDownTask(null)}
+            />
+          ) : (
+            <DataflowGraph
+              spec={spec}
+              selection={selection}
+              onSelect={setSelection}
+              onAddStage={() => {
+                const { spec: next, createdName } = socActions.addStage(spec, { endpoint: '' });
+                setSpec(next);
+                setSelection({ kind: 'stage', id: createdName });
+              }}
+              onAddDependency={(dep) => {
+                const next = socActions.addDependency(spec, dep);
+                setSpec(next);
+                setSelection({
+                  kind: 'dependency',
+                  id: next.communication.dependencies.length - 1,
+                });
+              }}
+              onLoadRuntimeGraph={(graphObj) => {
+                setSpec(socActions.clearTaskAssignments(socActions.loadRuntimeGraph(spec, graphObj)));
+                setSelection({ kind: 'soc' });
+              }}
+              onAmoebaAutoMap={() => {
+                setSpec(socActions.amoebaAutoMap(spec));
+              }}
+              onClearAssignments={() => {
+                setSpec(socActions.clearTaskAssignments(spec));
+                setDrillDownTask(null);
+              }}
+              onInspectTaskMapping={(stageName) => {
+                setSelection({ kind: 'stage', id: stageName });
+                setDrillDownTask(stageName);
+              }}
+            />
+          )
         ) : null}
 
         {activeTab === 'yaml' ? (
@@ -164,7 +192,12 @@ export default function App() {
         ) : null}
 
         {activeTab === 'run' ? (
-          <RunBenchmarksTab spec={spec} preset={activePreset} execMode={execMode} />
+          <RunBenchmarksTab
+            spec={spec}
+            preset={activePreset}
+            execMode={execMode}
+            validation={validation}
+          />
         ) : null}
 
         {showInspector ? (
@@ -172,6 +205,14 @@ export default function App() {
             spec={spec}
             selection={selection}
             validation={validation}
+            onDrillDownIp={(name) => {
+              setActiveTab('arch');
+              setDrillDownIp(name);
+            }}
+            onInspectTaskMapping={(stageName) => {
+              setActiveTab('dataflow');
+              setDrillDownTask(stageName);
+            }}
             onUpdateInstance={(name, patch) => setSpec(socActions.updateInstance(spec, name, patch))}
             onRemoveInstance={(name) => {
               setSpec(socActions.removeInstance(spec, name));
@@ -187,6 +228,7 @@ export default function App() {
             }}
             onRemoveStage={(name) => {
               setSpec(socActions.removeStage(spec, name));
+              if (drillDownTask === name) setDrillDownTask(null);
               setSelection({ kind: 'soc' });
             }}
             onUpdateDependency={(idx, patch) =>

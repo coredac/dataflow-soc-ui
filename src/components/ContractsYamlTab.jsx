@@ -44,9 +44,9 @@ export default function ContractsYamlTab({ spec, preset, validation, onApplyYaml
       <div className="pane-header">
         <div className="pane-title">
           <Code2 size={15} color="#60a5fa" />
-          <span>Contracts Validator &amp; Live YAML</span>
+          <span>RTL Generation Config (Chisel / Verilog Input)</span>
           <span className="pane-subtitle">
-            1:1 synced with CGRA-SoC/configs/soc/autolink/*.yaml
+            Feeds generate_auto_links.py &amp; Chipyard Chisel elaboration · validated before build
           </span>
         </div>
 

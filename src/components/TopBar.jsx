@@ -165,7 +165,7 @@ export default function TopBar({
             onClick={() => onSelectTab('yaml')}
           >
             <FileCode2 size={14} />
-            <span>Contracts &amp; YAML</span>
+            <span>RTL Gen &amp; Config</span>
             <span className={`nav-badge ${validation.errorCount > 0 ? 'error' : ''}`}>
               {validation.errorCount > 0 ? `${validation.errorCount} err` : 'OK'}
             </span>
@@ -182,12 +182,12 @@ export default function TopBar({
 
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           {activeTab === 'arch'
-            ? 'Click an IP to inspect · Double-click or click "Design IP" to drill into microarchitecture'
+            ? 'Click an IP to inspect · Click "Design <IP> →" or double-click to edit microarchitecture'
             : activeTab === 'dataflow'
-              ? 'Edit AutoLink DAG stages & payload edges · Hot-swap runtime graphs without RTL rebuild'
+              ? 'Use Amoeba to map Taskflow tasks to SoC IPs · Click "Inspect Mapping →" for II-cycle / systolic detail'
               : activeTab === 'yaml'
-                ? 'Live bidirectional CGRA-SoC YAML + static docs/contracts.md validator'
-                : 'Auto-generated Chipyard / Verilator commands & reference cycle benchmarks'}
+                ? 'YAML configs that drive Chisel/Verilog generation in CGRA-SoC + pre-elaboration contract checks'
+                : 'Connect to local CGRA-SoC Docker runner for one-click RTL gen & Verilator simulation'}
         </div>
       </nav>
     </>

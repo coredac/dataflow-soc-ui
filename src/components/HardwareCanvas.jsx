@@ -509,8 +509,8 @@ export default function HardwareCanvas({
                           height={24}
                           rx={6}
                           fill={cat.bg}
-                          stroke={cat.border}
-                          strokeWidth="1"
+                          stroke={cat.color}
+                          strokeWidth="1.2"
                         />
                         <text
                           x={(ipCardW - 24) / 2}
@@ -519,6 +519,7 @@ export default function HardwareCanvas({
                           fill="#f8fafc"
                           fontSize="10.5"
                           fontWeight="600"
+                          style={{ pointerEvents: 'none' }}
                         >
                           Design {cat.label} →
                         </text>

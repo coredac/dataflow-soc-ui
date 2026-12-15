@@ -325,6 +325,64 @@ export const socActions = {
     next.communication.dependencies = deepClone(graphObj.dependencies || []);
     return next;
   },
+
+  clearTaskAssignments(spec) {
+    const next = deepClone(spec);
+    next.communication.stages = (next.communication.stages || []).map((st) => ({
+      ...st,
+      endpoint: '',
+      mappedBy: null,
+    }));
+    return next;
+  },
+
+  /**
+   * Amoeba Taskflow -> SoC IP mapper heuristic (mirrors mlir-amoeba-opt backend selection):
+   * - GEMM / Conv / Projection / Scores / Values / Matmul -> Gemmini instances (round-robin)
+   * - ReLU / Softmax / Add / Activation / GELU / LayerNorm / Tail -> VectorCGRA instances
+   * - Pool -> Pool instance
+   * - AES / Decrypt / Encrypt -> AES instance
+   * - Logic / Bitwise / Custom -> OpenFPGA (if present) or VectorCGRA
+   */
+  amoebaAutoMap(spec) {
+    const next = deepClone(spec);
+    const instances = next.communication.instances || {};
+    const byType = { gemmini: [], cgra: [], pool: [], aes: [], openfpga: [] };
+    for (const [name, inst] of Object.entries(instances)) {
+      if (byType[inst.type]) byType[inst.type].push(name);
+    }
+    const cursors = { gemmini: 0, cgra: 0, pool: 0, aes: 0, openfpga: 0 };
+    const pick = (type) => {
+      const list = byType[type];
+      if (!list || list.length === 0) return null;
+      const chosen = list[cursors[type] % list.length];
+      cursors[type]++;
+      return chosen;
+    };
+
+    const allNames = Object.keys(instances);
+    next.communication.stages = (next.communication.stages || []).map((st) => {
+      const n = (st.name || '').toLowerCase();
+      let target = null;
+      if (/conv|gemm|matmul|proj|score|value|qk|fc|linear|mlp/.test(n)) {
+        target = pick('gemmini') || pick('cgra');
+      } else if (/pool/.test(n)) {
+        target = pick('pool') || pick('cgra');
+      } else if (/aes|decrypt|encrypt|cipher/.test(n)) {
+        target = pick('aes') || pick('cgra');
+      } else if (/lut|fpga|bcd|gcd|and|or/.test(n)) {
+        target = pick('openfpga') || pick('cgra');
+      } else {
+        target = pick('cgra') || pick('gemmini');
+      }
+      return {
+        ...st,
+        endpoint: target || allNames[0] || '',
+        mappedBy: 'amoeba',
+      };
+    });
+    return next;
+  },
 };
 
 export const DEFAULT_CGRA_ARCH = {
@@ -398,6 +456,13 @@ export function toSocYaml(spec) {
         // Keep UI-only microarchitecture detail in arch.yaml export, not soc.yaml
         delete inst.arch;
       }
+    }
+    if (out.communication.stages) {
+      out.communication.stages = out.communication.stages.map((st) => {
+        const clean = { ...st };
+        delete clean.mappedBy;
+        return clean;
+      });
     }
     if (out.communication.buffers && Object.keys(out.communication.buffers).length === 0) {
       delete out.communication.buffers;

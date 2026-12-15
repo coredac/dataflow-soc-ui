@@ -54,7 +54,14 @@ export function validateSocSpec(spec) {
     }
     stageMap.set(st.name, st);
 
-    if (!st.endpoint || !instances[st.endpoint]) {
+    if (!st.endpoint) {
+      diags.push({
+        level: 'warning',
+        code: 'UNASSIGNED_TASK',
+        message: `Task "${st.name}" is not yet assigned to an IP. Click "Auto-Map with Amoeba" or pick an endpoint in the Inspector.`,
+        target: st.name,
+      });
+    } else if (!instances[st.endpoint]) {
       diags.push({
         level: 'error',
         code: 'UNKNOWN_ENDPOINT',

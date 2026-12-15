@@ -12,6 +12,8 @@ export default function InspectorPanel({
   spec,
   selection,
   validation,
+  onDrillDownIp,
+  onInspectTaskMapping,
   onUpdateInstance,
   onRemoveInstance,
   onSetBufferSlots,
@@ -48,6 +50,17 @@ export default function InspectorPanel({
               Delete
             </button>
           </div>
+
+          {onDrillDownIp ? (
+            <button
+              type="button"
+              className="btn btn-emerald"
+              style={{ justifyContent: 'center' }}
+              onClick={() => onDrillDownIp(name)}
+            >
+              Open {cat.label} Microarchitecture Designer →
+            </button>
+          ) : null}
 
           <div className="field-row">
             <label className="field-label">IP Type</label>
@@ -225,12 +238,18 @@ export default function InspectorPanel({
             </div>
 
             <div className="field-row">
-              <label className="field-label">Physical Endpoint (IP)</label>
+              <label className="field-label">Physical Endpoint (IP Assignment)</label>
               <select
                 className="field-select"
-                value={stage.endpoint}
-                onChange={(e) => onUpdateStage(stage.name, { endpoint: e.target.value })}
+                value={stage.endpoint || ''}
+                onChange={(e) =>
+                  onUpdateStage(stage.name, {
+                    endpoint: e.target.value,
+                    mappedBy: e.target.value ? 'manual' : null,
+                  })
+                }
               >
+                <option value="">— Unassigned (Run Amoeba or pick IP) —</option>
                 {Object.keys(instances).map((ep) => (
                   <option key={ep} value={ep}>
                     {ep} ({instances[ep].type})
@@ -238,6 +257,17 @@ export default function InspectorPanel({
                 ))}
               </select>
             </div>
+
+            {stage.endpoint && instances[stage.endpoint] && onInspectTaskMapping ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ justifyContent: 'center' }}
+                onClick={() => onInspectTaskMapping(stage.name)}
+              >
+                Inspect Fine-Grained Mapping on {stage.endpoint} →
+              </button>
+            ) : null}
 
             <div className="field-row">
               <label className="field-label">Jobs Reserved for Stage</label>

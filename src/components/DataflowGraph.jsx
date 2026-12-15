@@ -1,12 +1,7 @@
 import React, { useMemo } from 'react';
-import { GitBranch, Plus, RefreshCw } from 'lucide-react';
+import { GitBranch, Plus, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import { IP_CATALOG, RUNTIME_GRAPHS } from '../core/presets.js';
 
-/**
- * Compute clean layered coordinates for an AutoLink DAG (left-to-right),
- * with explicit layer indices so long-span skip edges (like ResNet projection -> add)
- * arc cleanly around intermediate layers without overlapping nodes.
- */
 function computeDagLayout(stages, dependencies) {
   const nodes = [];
   const hasInputReady = dependencies.some((d) => d.source === 'input_ready');
@@ -59,10 +54,10 @@ function computeDagLayout(stages, dependencies) {
     });
   }
 
-  const colWidth = 264;
-  const rowHeight = 114;
-  const nodeW = 148;
-  const nodeH = 60;
+  const colWidth = 268;
+  const rowHeight = 128;
+  const nodeW = 158;
+  const nodeH = 78;
   const padX = 36;
   const padY = 44;
 
@@ -72,15 +67,14 @@ function computeDagLayout(stages, dependencies) {
     maxRows = Math.max(maxRows, layers.get(k).length);
   });
 
-  // Check if there are skip edges spanning >1 layer so we reserve clean bottom arc room
   const hasSkipEdge = dependencies.some((dep) => {
     const sCol = dep.source === 'input_ready' ? 0 : layerMap.get(dep.source);
     const dCol = layerMap.get(dep.destination);
     return sCol !== undefined && dCol !== undefined && dCol - sCol > 1;
   });
 
-  const baseHeight = Math.max(280, maxRows * rowHeight + padY * 2);
-  const totalHeight = hasSkipEdge ? baseHeight + 68 : baseHeight;
+  const baseHeight = Math.max(300, maxRows * rowHeight + padY * 2);
+  const totalHeight = hasSkipEdge ? baseHeight + 70 : baseHeight;
   const posMap = new Map();
 
   sortedLayerKeys.forEach((k, colIdx) => {
@@ -91,14 +85,14 @@ function computeDagLayout(stages, dependencies) {
       const w = n.kind === 'root' ? 118 : nodeW;
       const h = n.kind === 'root' ? 42 : nodeH;
       const x = padX + colIdx * colWidth;
-      const y = startY + rowIdx * rowHeight + (n.kind === 'root' ? 9 : 0);
+      const y = startY + rowIdx * rowHeight + (n.kind === 'root' ? 18 : 0);
       const item = { ...n, colIdx, x, y, w, h };
       nodes.push(item);
       posMap.set(n.id, item);
     });
   });
 
-  const totalWidth = Math.max(680, (sortedLayerKeys.length - 1) * colWidth + nodeW + padX * 2);
+  const totalWidth = Math.max(700, (sortedLayerKeys.length - 1) * colWidth + nodeW + padX * 2);
   return { nodes, posMap, width: totalWidth, height: totalHeight, baseHeight };
 }
 
@@ -109,11 +103,16 @@ export default function DataflowGraph({
   onAddStage,
   onAddDependency,
   onLoadRuntimeGraph,
+  onAmoebaAutoMap,
+  onClearAssignments,
+  onInspectTaskMapping,
 }) {
   const instances = spec.communication?.instances || {};
   const stages = spec.communication?.stages || [];
   const dependencies = spec.communication?.dependencies || [];
   const buffers = spec.communication?.buffers || {};
+
+  const unassignedCount = stages.filter((s) => !s.endpoint).length;
 
   const layout = useMemo(
     () => computeDagLayout(stages, dependencies),
@@ -131,7 +130,6 @@ export default function DataflowGraph({
     });
   };
 
-  // Precompute edge paths & badge positions so badges render in a clean top layer
   const renderedEdges = useMemo(() => {
     let skipIdx = 0;
     return dependencies
@@ -150,7 +148,7 @@ export default function DataflowGraph({
           const y1 = sNode.y + sNode.h;
           const x2 = dNode.x + dNode.w / 2;
           const y2 = dNode.y + dNode.h;
-          const arcY = layout.baseHeight + 24 + skipIdx * 24;
+          const arcY = layout.baseHeight + 26 + skipIdx * 24;
           skipIdx++;
           pathD = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
           labelX = (x1 + x2) / 2;
@@ -177,7 +175,7 @@ export default function DataflowGraph({
         }
         const edgeLabel = parts.join(' · ');
 
-        return { dep, idx, pathD, labelX, labelY, edgeLabel, isSkip };
+        return { dep, idx, pathD, labelX, labelY, edgeLabel };
       })
       .filter(Boolean);
   }, [dependencies, layout]);
@@ -187,16 +185,34 @@ export default function DataflowGraph({
       <div className="pane-header">
         <div className="pane-title">
           <GitBranch size={15} color="#34d399" />
-          <span>AutoLink Dataflow Graph</span>
+          <span>Taskflow Workload &amp; Amoeba Mapper</span>
           <span className="pane-subtitle">
-            {stages.length} stages · {dependencies.length} edges
+            {stages.length} tasks · {unassignedCount > 0 ? `${unassignedCount} unassigned` : 'all mapped'}
           </span>
         </div>
 
         <div className="dag-toolbar">
+          <button
+            type="button"
+            className="btn btn-sm btn-emerald"
+            onClick={onAmoebaAutoMap}
+            title="Map portable Taskflow tasks to available SoC IPs using Amoeba (coredac/amoeba)"
+          >
+            <Sparkles size={12} />
+            Auto-Map with Amoeba
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onClearAssignments}
+            title="Reset all task IP assignments to Unassigned"
+          >
+            <RotateCcw size={12} />
+            Unassign All
+          </button>
           <button type="button" className="btn btn-sm" onClick={onAddStage}>
             <Plus size={12} />
-            Stage
+            Task
           </button>
           <button
             type="button"
@@ -218,7 +234,7 @@ export default function DataflowGraph({
             }}
             aria-label="Hot-swap Runtime Graph"
           >
-            <option value="">Hot-Swap Runtime Graph…</option>
+            <option value="">Load Workload Graph…</option>
             {Object.values(RUNTIME_GRAPHS).map((g) => (
               <option key={g.name} value={g.name}>
                 {g.name} — {g.description}
@@ -229,6 +245,20 @@ export default function DataflowGraph({
       </div>
 
       <div className="pane-body">
+        {unassignedCount > 0 ? (
+          <div className="diag-item warning" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>
+              <strong>Portable Taskflow Graph:</strong> {unassignedCount} of {stages.length} tasks
+              have no IP assignment yet. Click <strong>Auto-Map with Amoeba</strong> to map tasks
+              onto your SoC IPs, or click any task to assign manually.
+            </span>
+            <button type="button" className="btn btn-sm btn-emerald" onClick={onAmoebaAutoMap}>
+              <Sparkles size={12} />
+              Run Amoeba Mapper
+            </button>
+          </div>
+        ) : null}
+
         <div className="dag-svg-wrap">
           <svg
             width={layout.width}
@@ -314,9 +344,10 @@ export default function DataflowGraph({
               }
 
               const st = node.stage;
-              const inst = instances[st.endpoint];
+              const isAssigned = Boolean(st.endpoint && instances[st.endpoint]);
+              const inst = isAssigned ? instances[st.endpoint] : null;
               const cat = inst ? IP_CATALOG[inst.type] : null;
-              const color = cat ? cat.color : '#f43f5e';
+              const color = isAssigned ? cat?.color || '#38bdf8' : '#64748b';
               const isSelected =
                 selection?.kind === 'stage' && selection.id === st.name;
 
@@ -326,6 +357,9 @@ export default function DataflowGraph({
                   transform={`translate(${node.x}, ${node.y})`}
                   style={{ cursor: 'pointer' }}
                   onClick={() => onSelect({ kind: 'stage', id: st.name })}
+                  onDoubleClick={() => {
+                    if (isAssigned) onInspectTaskMapping(st.name);
+                  }}
                 >
                   <rect
                     width={node.w}
@@ -334,12 +368,13 @@ export default function DataflowGraph({
                     fill="#151e30"
                     stroke={isSelected ? '#38bdf8' : color}
                     strokeWidth={isSelected ? 2.4 : 1.5}
+                    strokeDasharray={isAssigned ? undefined : '5 3'}
                   />
                   <rect width={5} height={node.h} rx={2} fill={color} />
 
                   <text
                     x={14}
-                    y={24}
+                    y={23}
                     fill="#f8fafc"
                     fontSize="12.5"
                     fontWeight="700"
@@ -350,42 +385,61 @@ export default function DataflowGraph({
 
                   <text
                     x={14}
-                    y={44}
-                    fill={cat ? color : '#fb7185'}
+                    y={41}
+                    fill={isAssigned ? color : '#94a3b8'}
                     fontSize="10.5"
                     fontFamily="JetBrains Mono, monospace"
                   >
-                    @{st.endpoint}
-                    {st.jobs && st.jobs > 1 ? ` · ${st.jobs} jobs` : ''}
+                    {isAssigned
+                      ? `@${st.endpoint}${st.jobs && st.jobs > 1 ? ` · ${st.jobs} jobs` : ''}`
+                      : '@unassigned'}
                   </text>
 
-                  {st.output?.buffer ? (
-                    <g transform={`translate(${node.w - 46}, 6)`}>
+                  {isAssigned ? (
+                    <g
+                      transform={`translate(14, ${node.h - 26})`}
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspectTaskMapping(st.name);
+                      }}
+                    >
                       <rect
-                        width={40}
-                        height={15}
-                        rx={4}
-                        fill="rgba(168, 85, 247, 0.2)"
-                        stroke="#a855f7"
+                        width={node.w - 24}
+                        height={19}
+                        rx={5}
+                        fill={cat.bg}
+                        stroke={cat.border}
                         strokeWidth="1"
                       />
                       <text
-                        x={20}
-                        y={11}
+                        x={(node.w - 24) / 2}
+                        y={12.5}
                         textAnchor="middle"
-                        fill="#e9d5ff"
-                        fontSize="8.5"
-                        fontFamily="JetBrains Mono, monospace"
+                        fill="#f8fafc"
+                        fontSize="9.5"
+                        fontWeight="600"
+                        style={{ pointerEvents: 'none' }}
                       >
-                        DRAM
+                        Inspect Mapping →
                       </text>
                     </g>
-                  ) : null}
+                  ) : (
+                    <text
+                      x={14}
+                      y={node.h - 11}
+                      fill="#64748b"
+                      fontSize="9.5"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      awaiting Amoeba / user
+                    </text>
+                  )}
                 </g>
               );
             })}
 
-            {/* Layer 3: Edge badges (always on top, never clipped by nodes) */}
+            {/* Layer 3: Edge badges */}
             {renderedEdges.map(({ dep, idx, labelX, labelY, edgeLabel }) => {
               if (!edgeLabel) return null;
               const isSelected =
@@ -414,6 +468,7 @@ export default function DataflowGraph({
                     fill={isSelected ? '#7dd3fc' : '#e2e8f0'}
                     fontSize="9.5"
                     fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
                   >
                     {edgeLabel}
                   </text>
@@ -423,7 +478,6 @@ export default function DataflowGraph({
           </svg>
         </div>
 
-        {/* Named Buffers Summary */}
         {Object.keys(buffers).length > 0 ? (
           <div className="mem-map-box">
             <div className="mem-map-header">
@@ -446,12 +500,12 @@ export default function DataflowGraph({
 
         <div className="dag-legend">
           <span>
-            Click any <strong>stage</strong> to edit its IP endpoint &amp; jobs.
-            Click any <strong>edge</strong> to edit payload bytes, INT8/INT32 format, or offset.
+            Powered by <strong>coredac/amoeba</strong> (Taskflow MLIR → Neura / Gemmini / Pool backends).
+            Click <strong>Inspect Mapping →</strong> on any mapped task to view II-cycle or systolic schedules.
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <RefreshCw size={11} />
-            Runtime graph hot-swap keeps hardware RTL unchanged
+            Users can override any Amoeba assignment in the right Inspector
           </span>
         </div>
       </div>
