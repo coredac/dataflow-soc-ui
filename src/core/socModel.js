@@ -337,14 +337,12 @@ export const socActions = {
   },
 
   /**
-   * Amoeba Taskflow -> SoC IP mapper heuristic (mirrors mlir-amoeba-opt backend selection):
-   * - GEMM / Conv / Projection / Scores / Values / Matmul -> Gemmini instances (round-robin)
-   * - ReLU / Softmax / Add / Activation / GELU / LayerNorm / Tail -> VectorCGRA instances
-   * - Pool -> Pool instance
-   * - AES / Decrypt / Encrypt -> AES instance
-   * - Logic / Bitwise / Custom -> OpenFPGA (if present) or VectorCGRA
+   * Amoeba Taskflow -> SoC IP mapper:
+   * - fuse = false: spreads tasks across matching IPs (round-robin) for max parallelism
+   * - fuse = true:  fuses compatible tasks onto shared IP instances (e.g., conv1+projection -> gemmini0,
+   *                 relu+add -> cgra0) to cut inter-IP DMA traffic & save silicon area.
    */
-  amoebaAutoMap(spec) {
+  amoebaAutoMap(spec, { fuse = false } = {}) {
     const next = deepClone(spec);
     const instances = next.communication.instances || {};
     const byType = { gemmini: [], cgra: [], pool: [], aes: [], openfpga: [] };
@@ -355,6 +353,7 @@ export const socActions = {
     const pick = (type) => {
       const list = byType[type];
       if (!list || list.length === 0) return null;
+      if (fuse) return list[0]; // Amoeba task fusion: pack compatible tasks onto primary IP
       const chosen = list[cursors[type] % list.length];
       cursors[type]++;
       return chosen;
@@ -378,7 +377,7 @@ export const socActions = {
       return {
         ...st,
         endpoint: target || allNames[0] || '',
-        mappedBy: 'amoeba',
+        mappedBy: fuse ? 'amoeba-fused' : 'amoeba',
       };
     });
     return next;

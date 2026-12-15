@@ -1,8 +1,14 @@
-import React, { useMemo } from 'react';
-import { GitBranch, Plus, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { GitBranch, Merge, Plus, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import { IP_CATALOG, RUNTIME_GRAPHS } from '../core/presets.js';
 
-function computeDagLayout(stages, dependencies) {
+/**
+ * Unified 2-Tier Canvas Layout:
+ *  - Top Tier:    Portable Taskflow DAG (input_ready -> tasks -> edges)
+ *  - Middle Tier: Live curved mapping links (Task -> Physical IP, showing Amoeba Fusion)
+ *  - Bottom Tier: Live SoC TileLink Bus + Attached Hardware IPs
+ */
+function computeUnifiedLayout(stages, dependencies, instances) {
   const nodes = [];
   const hasInputReady = dependencies.some((d) => d.source === 'input_ready');
 
@@ -54,12 +60,12 @@ function computeDagLayout(stages, dependencies) {
     });
   }
 
-  const colWidth = 268;
-  const rowHeight = 128;
-  const nodeW = 158;
-  const nodeH = 78;
+  const colWidth = 248;
+  const rowHeight = 104;
+  const nodeW = 148;
+  const nodeH = 62;
   const padX = 36;
-  const padY = 44;
+  const topPad = 42;
 
   const sortedLayerKeys = Array.from(layers.keys()).sort((a, b) => a - b);
   let maxRows = 1;
@@ -73,27 +79,64 @@ function computeDagLayout(stages, dependencies) {
     return sCol !== undefined && dCol !== undefined && dCol - sCol > 1;
   });
 
-  const baseHeight = Math.max(300, maxRows * rowHeight + padY * 2);
-  const totalHeight = hasSkipEdge ? baseHeight + 70 : baseHeight;
+  const dagBandH = Math.max(200, maxRows * rowHeight + 24);
+  const dagBottomY = topPad + dagBandH + (hasSkipEdge ? 46 : 10);
+
+  // Bottom Hardware Tier geometry
+  const instEntries = Object.entries(instances || {});
+  const ipW = 166;
+  const ipH = 74;
+  const ipGap = 20;
+  const hwRowW = instEntries.length * ipW + Math.max(0, instEntries.length - 1) * ipGap;
+  const dagW = (Math.max(1, sortedLayerKeys.length) - 1) * colWidth + nodeW;
+  const totalWidth = Math.max(820, Math.max(dagW, hwRowW) + padX * 2);
+
+  // Center DAG horizontally
+  const dagStartX = Math.max(padX, (totalWidth - dagW) / 2);
   const posMap = new Map();
 
   sortedLayerKeys.forEach((k, colIdx) => {
     const colNodes = layers.get(k);
     const colH = colNodes.length * rowHeight;
-    const startY = (baseHeight - colH) / 2 + (rowHeight - nodeH) / 2;
+    const startY = topPad + (dagBandH - colH) / 2 + (rowHeight - nodeH) / 2;
     colNodes.forEach((n, rowIdx) => {
-      const w = n.kind === 'root' ? 118 : nodeW;
-      const h = n.kind === 'root' ? 42 : nodeH;
-      const x = padX + colIdx * colWidth;
-      const y = startY + rowIdx * rowHeight + (n.kind === 'root' ? 18 : 0);
+      const w = n.kind === 'root' ? 112 : nodeW;
+      const h = n.kind === 'root' ? 40 : nodeH;
+      const x = dagStartX + colIdx * colWidth;
+      const y = startY + rowIdx * rowHeight + (n.kind === 'root' ? 11 : 0);
       const item = { ...n, colIdx, x, y, w, h };
       nodes.push(item);
       posMap.set(n.id, item);
     });
   });
 
-  const totalWidth = Math.max(700, (sortedLayerKeys.length - 1) * colWidth + nodeW + padX * 2);
-  return { nodes, posMap, width: totalWidth, height: totalHeight, baseHeight };
+  // Mapping bridge zone & Hardware IP row
+  const mappingZoneH = 92;
+  const hwBusY = dagBottomY + mappingZoneH;
+  const hwIpY = hwBusY + 34;
+  const hwStartX = Math.max(padX, (totalWidth - hwRowW) / 2);
+
+  const ipPosMap = new Map();
+  const ipNodes = instEntries.map(([name, inst], idx) => {
+    const x = hwStartX + idx * (ipW + ipGap);
+    const y = hwIpY;
+    const item = { name, inst, x, y, w: ipW, h: ipH };
+    ipPosMap.set(name, item);
+    return item;
+  });
+
+  const totalHeight = hwIpY + ipH + 28;
+  return {
+    nodes,
+    posMap,
+    ipNodes,
+    ipPosMap,
+    width: totalWidth,
+    height: totalHeight,
+    dagBottomY,
+    hwBusY,
+    padX,
+  };
 }
 
 export default function DataflowGraph({
@@ -106,7 +149,11 @@ export default function DataflowGraph({
   onAmoebaAutoMap,
   onClearAssignments,
   onInspectTaskMapping,
+  onDrillDownIp,
 }) {
+  const [hoveredEndpoint, setHoveredEndpoint] = useState(null);
+  const [hoveredTask, setHoveredTask] = useState(null);
+
   const instances = spec.communication?.instances || {};
   const stages = spec.communication?.stages || [];
   const dependencies = spec.communication?.dependencies || [];
@@ -114,9 +161,23 @@ export default function DataflowGraph({
 
   const unassignedCount = stages.filter((s) => !s.endpoint).length;
 
+  // Group stages by endpoint to identify Amoeba fused multi-task IPs
+  const tasksByEndpoint = useMemo(() => {
+    const map = {};
+    for (const st of stages) {
+      if (st.endpoint && instances[st.endpoint]) {
+        if (!map[st.endpoint]) map[st.endpoint] = [];
+        map[st.endpoint].push(st);
+      }
+    }
+    return map;
+  }, [stages, instances]);
+
+  const fusedIpCount = Object.values(tasksByEndpoint).filter((arr) => arr.length > 1).length;
+
   const layout = useMemo(
-    () => computeDagLayout(stages, dependencies),
-    [stages, dependencies],
+    () => computeUnifiedLayout(stages, dependencies, instances),
+    [stages, dependencies, instances],
   );
 
   const handleQuickAddEdge = () => {
@@ -148,7 +209,7 @@ export default function DataflowGraph({
           const y1 = sNode.y + sNode.h;
           const x2 = dNode.x + dNode.w / 2;
           const y2 = dNode.y + dNode.h;
-          const arcY = layout.baseHeight + 26 + skipIdx * 24;
+          const arcY = layout.dagBottomY - 14 + skipIdx * 20;
           skipIdx++;
           pathD = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
           labelX = (x1 + x2) / 2;
@@ -158,7 +219,7 @@ export default function DataflowGraph({
           const y1 = sNode.y + sNode.h / 2;
           const x2 = dNode.x;
           const y2 = dNode.y + dNode.h / 2;
-          const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
+          const dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
           pathD = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
           labelX = (x1 + x2) / 2;
           labelY = (y1 + y2) / 2 - 11;
@@ -185,9 +246,14 @@ export default function DataflowGraph({
       <div className="pane-header">
         <div className="pane-title">
           <GitBranch size={15} color="#34d399" />
-          <span>Taskflow Workload &amp; Amoeba Mapper</span>
+          <span>Taskflow Workload ↔ SoC Hardware Mapping</span>
           <span className="pane-subtitle">
-            {stages.length} tasks · {unassignedCount > 0 ? `${unassignedCount} unassigned` : 'all mapped'}
+            {stages.length} tasks ·{' '}
+            {unassignedCount > 0
+              ? `${unassignedCount} unassigned`
+              : fusedIpCount > 0
+                ? `mapped (${fusedIpCount} fused IP${fusedIpCount > 1 ? 's' : ''})`
+                : 'all mapped'}
           </span>
         </div>
 
@@ -195,20 +261,29 @@ export default function DataflowGraph({
           <button
             type="button"
             className="btn btn-sm btn-emerald"
-            onClick={onAmoebaAutoMap}
-            title="Map portable Taskflow tasks to available SoC IPs using Amoeba (coredac/amoeba)"
+            onClick={() => onAmoebaAutoMap({ fuse: false })}
+            title="Spread tasks across matching SoC IPs for maximum pipeline overlap"
           >
             <Sparkles size={12} />
-            Auto-Map with Amoeba
+            Amoeba: Spread Map
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => onAmoebaAutoMap({ fuse: true })}
+            title="Fuse compatible tasks onto shared IPs (cuts inter-IP DMA & saves area)"
+          >
+            <Merge size={12} />
+            Amoeba: Fuse Tasks
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={onClearAssignments}
-            title="Reset all task IP assignments to Unassigned"
+            title="Reset all task IP assignments"
           >
             <RotateCcw size={12} />
-            Unassign All
+            Unassign
           </button>
           <button type="button" className="btn btn-sm" onClick={onAddStage}>
             <Plus size={12} />
@@ -232,9 +307,9 @@ export default function DataflowGraph({
                 onLoadRuntimeGraph(RUNTIME_GRAPHS[e.target.value]);
               }
             }}
-            aria-label="Hot-swap Runtime Graph"
+            aria-label="Load Workload Graph"
           >
-            <option value="">Load Workload Graph…</option>
+            <option value="">Load Workload…</option>
             {Object.values(RUNTIME_GRAPHS).map((g) => (
               <option key={g.name} value={g.name}>
                 {g.name} — {g.description}
@@ -246,20 +321,38 @@ export default function DataflowGraph({
 
       <div className="pane-body">
         {unassignedCount > 0 ? (
-          <div className="diag-item warning" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <div
+            className="diag-item warning"
+            style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}
+          >
             <span>
               <strong>Portable Taskflow Graph:</strong> {unassignedCount} of {stages.length} tasks
-              have no IP assignment yet. Click <strong>Auto-Map with Amoeba</strong> to map tasks
-              onto your SoC IPs, or click any task to assign manually.
+              unassigned. Run <strong>Amoeba: Spread Map</strong> or{' '}
+              <strong>Amoeba: Fuse Tasks</strong> to bind them to the SoC IPs below.
             </span>
-            <button type="button" className="btn btn-sm btn-emerald" onClick={onAmoebaAutoMap}>
-              <Sparkles size={12} />
-              Run Amoeba Mapper
-            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-emerald"
+                onClick={() => onAmoebaAutoMap({ fuse: false })}
+              >
+                <Sparkles size={12} />
+                Spread Map
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => onAmoebaAutoMap({ fuse: true })}
+              >
+                <Merge size={12} />
+                Fuse Tasks
+              </button>
+            </div>
           </div>
         ) : null}
 
-        <div className="dag-svg-wrap">
+        {/* Unified Taskflow (Top) -> Mapping Curves (Middle) -> SoC Hardware IPs (Bottom) */}
+        <div className="dag-svg-wrap" style={{ alignItems: 'flex-start', padding: '8px 0' }}>
           <svg
             width={layout.width}
             height={layout.height}
@@ -291,7 +384,58 @@ export default function DataflowGraph({
               </marker>
             </defs>
 
-            {/* Layer 1: Edge paths */}
+            {/* Section Labels */}
+            <text
+              x={layout.padX}
+              y={22}
+              fill="#94a3b8"
+              fontSize="10.5"
+              fontWeight="700"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              SOFTWARE: PORTABLE TASKFLOW DAG (Click mapped task to inspect II / systolic schedule)
+            </text>
+
+            {/* LAYER 0: Live Curved Mapping Links (Task -> Physical IP below) */}
+            {stages.map((st) => {
+              if (!st.endpoint || !instances[st.endpoint]) return null;
+              const tNode = layout.posMap.get(st.name);
+              const ipNode = layout.ipPosMap.get(st.endpoint);
+              if (!tNode || !ipNode) return null;
+
+              const cat = IP_CATALOG[instances[st.endpoint].type] || IP_CATALOG.cgra;
+              const isHighlighted =
+                hoveredTask === st.name ||
+                hoveredEndpoint === st.endpoint ||
+                (selection?.kind === 'stage' && selection.id === st.name);
+
+              const x1 = tNode.x + tNode.w / 2;
+              const y1 = tNode.y + tNode.h;
+              const x2 = ipNode.x + ipNode.w / 2;
+              const y2 = ipNode.y;
+              const midY = (y1 + y2) / 2;
+              const d = `M ${x1} ${y1} C ${x1} ${midY + 18}, ${x2} ${midY - 18}, ${x2} ${y2}`;
+
+              return (
+                <path
+                  key={`map-${st.name}-${st.endpoint}`}
+                  d={d}
+                  fill="none"
+                  stroke={cat.color}
+                  strokeWidth={isHighlighted ? 2.6 : 1.4}
+                  strokeOpacity={
+                    hoveredTask || hoveredEndpoint
+                      ? isHighlighted
+                        ? 0.95
+                        : 0.14
+                      : 0.42
+                  }
+                  strokeDasharray={isHighlighted ? undefined : '4 3'}
+                />
+              );
+            })}
+
+            {/* LAYER 1: DAG Edge paths */}
             {renderedEdges.map(({ dep, idx, pathD }) => {
               const isSelected =
                 selection?.kind === 'dependency' && selection.id === idx;
@@ -314,7 +458,7 @@ export default function DataflowGraph({
               );
             })}
 
-            {/* Layer 2: Stage & Root nodes */}
+            {/* LAYER 2: Taskflow Nodes (Single-click mapped task opens TaskMappingView directly!) */}
             {layout.nodes.map((node) => {
               if (node.kind === 'root') {
                 return (
@@ -322,7 +466,7 @@ export default function DataflowGraph({
                     <rect
                       width={node.w}
                       height={node.h}
-                      rx={21}
+                      rx={20}
                       fill="rgba(56, 189, 248, 0.12)"
                       stroke="#38bdf8"
                       strokeWidth="1.5"
@@ -333,7 +477,7 @@ export default function DataflowGraph({
                       y={node.h / 2 + 4}
                       textAnchor="middle"
                       fill="#7dd3fc"
-                      fontSize="11.5"
+                      fontSize="11"
                       fontWeight="600"
                       fontFamily="JetBrains Mono, monospace"
                     >
@@ -350,96 +494,103 @@ export default function DataflowGraph({
               const color = isAssigned ? cat?.color || '#38bdf8' : '#64748b';
               const isSelected =
                 selection?.kind === 'stage' && selection.id === st.name;
+              const peerCount = isAssigned ? (tasksByEndpoint[st.endpoint]?.length || 1) : 0;
+              const isFused = peerCount > 1;
+              const isHovered =
+                hoveredTask === st.name || (isAssigned && hoveredEndpoint === st.endpoint);
 
               return (
                 <g
                   key={node.id}
                   transform={`translate(${node.x}, ${node.y})`}
                   style={{ cursor: 'pointer' }}
-                  onClick={() => onSelect({ kind: 'stage', id: st.name })}
-                  onDoubleClick={() => {
+                  onMouseEnter={() => setHoveredTask(st.name)}
+                  onMouseLeave={() => setHoveredTask(null)}
+                  onClick={() => {
+                    onSelect({ kind: 'stage', id: st.name });
                     if (isAssigned) onInspectTaskMapping(st.name);
                   }}
                 >
+                  <title>
+                    {isAssigned
+                      ? `Click to inspect fine-grained mapping of ${st.name} on ${st.endpoint}`
+                      : `Click to assign ${st.name} to an IP in the Inspector`}
+                  </title>
                   <rect
                     width={node.w}
                     height={node.h}
                     rx={9}
-                    fill="#151e30"
-                    stroke={isSelected ? '#38bdf8' : color}
-                    strokeWidth={isSelected ? 2.4 : 1.5}
+                    fill={isHovered ? '#1c2841' : '#151e30'}
+                    stroke={isSelected || isHovered ? '#38bdf8' : color}
+                    strokeWidth={isSelected || isHovered ? 2.4 : 1.5}
                     strokeDasharray={isAssigned ? undefined : '5 3'}
                   />
                   <rect width={5} height={node.h} rx={2} fill={color} />
 
                   <text
                     x={14}
-                    y={23}
+                    y={22}
                     fill="#f8fafc"
                     fontSize="12.5"
                     fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
                   >
                     {st.name}
                   </text>
 
-                  <text
-                    x={14}
-                    y={41}
-                    fill={isAssigned ? color : '#94a3b8'}
-                    fontSize="10.5"
-                    fontFamily="JetBrains Mono, monospace"
-                  >
-                    {isAssigned
-                      ? `@${st.endpoint}${st.jobs && st.jobs > 1 ? ` · ${st.jobs} jobs` : ''}`
-                      : '@unassigned'}
-                  </text>
-
-                  {isAssigned ? (
-                    <g
-                      transform={`translate(14, ${node.h - 26})`}
-                      style={{ cursor: 'pointer' }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onInspectTaskMapping(st.name);
-                      }}
-                    >
+                  {/* Fused badge if multiple tasks share this IP */}
+                  {isFused ? (
+                    <g transform={`translate(${node.w - 50}, 7)`}>
                       <rect
-                        width={node.w - 24}
-                        height={19}
-                        rx={5}
-                        fill={cat.bg}
-                        stroke={cat.border}
+                        width={42}
+                        height={15}
+                        rx={4}
+                        fill="rgba(245, 158, 11, 0.2)"
+                        stroke="#f59e0b"
                         strokeWidth="1"
                       />
                       <text
-                        x={(node.w - 24) / 2}
-                        y={12.5}
+                        x={21}
+                        y={11}
                         textAnchor="middle"
-                        fill="#f8fafc"
-                        fontSize="9.5"
-                        fontWeight="600"
+                        fill="#fde68a"
+                        fontSize="8.5"
+                        fontWeight="700"
+                        fontFamily="JetBrains Mono, monospace"
                         style={{ pointerEvents: 'none' }}
                       >
-                        Inspect Mapping →
+                        FUSED
                       </text>
                     </g>
-                  ) : (
-                    <text
-                      x={14}
-                      y={node.h - 11}
-                      fill="#64748b"
-                      fontSize="9.5"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      awaiting Amoeba / user
-                    </text>
-                  )}
+                  ) : null}
+
+                  <text
+                    x={14}
+                    y={40}
+                    fill={isAssigned ? color : '#94a3b8'}
+                    fontSize="10.5"
+                    fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {isAssigned ? `@${st.endpoint}` : '@unassigned'}
+                  </text>
+
+                  <text
+                    x={14}
+                    y={54}
+                    fill={isAssigned ? '#94a3b8' : '#64748b'}
+                    fontSize="9"
+                    fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {isAssigned ? 'Click for II / schedule →' : 'Click to assign IP'}
+                  </text>
                 </g>
               );
             })}
 
-            {/* Layer 3: Edge badges */}
+            {/* LAYER 3: DAG Edge badges */}
             {renderedEdges.map(({ dep, idx, labelX, labelY, edgeLabel }) => {
               if (!edgeLabel) return null;
               const isSelected =
@@ -475,6 +626,124 @@ export default function DataflowGraph({
                 </g>
               );
             })}
+
+            {/* BOTTOM TIER: Synchronized SoC Hardware Bus + Attached IPs */}
+            <g transform={`translate(${layout.padX}, ${layout.hwBusY})`}>
+              <rect
+                width={layout.width - layout.padX * 2}
+                height={20}
+                rx={5}
+                fill="rgba(37, 99, 235, 0.22)"
+                stroke="#3b82f6"
+                strokeWidth="1.2"
+              />
+              <text
+                x={12}
+                y={13.5}
+                fill="#bfdbfe"
+                fontSize="10"
+                fontWeight="700"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                HARDWARE: SoC TILELINK + AUTOLINK TARGET IPs (Hover IP to highlight mapped/fused tasks · Click to design IP)
+              </text>
+            </g>
+
+            {layout.ipNodes.map((ip) => {
+              const cat = IP_CATALOG[ip.inst.type] || IP_CATALOG.cgra;
+              const assignedTasks = tasksByEndpoint[ip.name] || [];
+              const isFusedIp = assignedTasks.length > 1;
+              const isHighlighted =
+                hoveredEndpoint === ip.name ||
+                (hoveredTask &&
+                  stages.find((s) => s.name === hoveredTask)?.endpoint === ip.name);
+
+              return (
+                <g
+                  key={ip.name}
+                  transform={`translate(${ip.x}, ${ip.y})`}
+                  style={{ cursor: 'pointer' }}
+                  onMouseEnter={() => setHoveredEndpoint(ip.name)}
+                  onMouseLeave={() => setHoveredEndpoint(null)}
+                  onClick={() => onDrillDownIp(ip.name)}
+                >
+                  <title>Click to open {ip.name} ({cat.label}) microarchitecture designer</title>
+                  <line
+                    x1={ip.w / 2}
+                    y1={-14}
+                    x2={ip.w / 2}
+                    y2={0}
+                    stroke="#3b82f6"
+                    strokeWidth="2"
+                  />
+                  <rect
+                    width={ip.w}
+                    height={ip.h}
+                    rx={9}
+                    fill={isHighlighted ? '#1c2841' : '#121b2d'}
+                    stroke={isHighlighted ? '#38bdf8' : isFusedIp ? '#f59e0b' : cat.color}
+                    strokeWidth={isHighlighted || isFusedIp ? 2.2 : 1.4}
+                  />
+                  <rect width={ip.w} height={4} rx={2} fill={cat.color} />
+
+                  <text
+                    x={10}
+                    y={21}
+                    fill="#f8fafc"
+                    fontSize="12"
+                    fontWeight="700"
+                    fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {ip.name}
+                  </text>
+
+                  <text
+                    x={ip.w - 10}
+                    y={21}
+                    textAnchor="end"
+                    fill={cat.color}
+                    fontSize="9.5"
+                    fontWeight="600"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {cat.label}
+                  </text>
+
+                  <text
+                    x={10}
+                    y={41}
+                    fill={
+                      isFusedIp
+                        ? '#fde68a'
+                        : assignedTasks.length > 0
+                          ? '#cbd5e1'
+                          : '#475569'
+                    }
+                    fontSize="9.5"
+                    fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {assignedTasks.length === 0
+                      ? 'Idle (0 tasks)'
+                      : isFusedIp
+                        ? `Fused (${assignedTasks.length}): ${assignedTasks.map((t) => t.name).join('+')}`.slice(0, 24)
+                        : `Task: ${assignedTasks[0].name}`}
+                  </text>
+
+                  <text
+                    x={10}
+                    y={60}
+                    fill="#64748b"
+                    fontSize="9"
+                    fontFamily="JetBrains Mono, monospace"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    Click to design {cat.label} →
+                  </text>
+                </g>
+              );
+            })}
           </svg>
         </div>
 
@@ -500,12 +769,13 @@ export default function DataflowGraph({
 
         <div className="dag-legend">
           <span>
-            Powered by <strong>coredac/amoeba</strong> (Taskflow MLIR → Neura / Gemmini / Pool backends).
-            Click <strong>Inspect Mapping →</strong> on any mapped task to view II-cycle or systolic schedules.
+            <strong>Taskflow ↔ SoC Co-View:</strong> Curved lines show Amoeba mapping &amp; multi-task
+            fusion onto your SoC IPs. Click any mapped task for II-cycle / systolic detail, or any IP
+            below to edit its microarchitecture.
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <RefreshCw size={11} />
-            Users can override any Amoeba assignment in the right Inspector
+            Hover any task or IP to trace fusion links
           </span>
         </div>
       </div>

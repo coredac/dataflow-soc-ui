@@ -1,5 +1,5 @@
-import React from 'react';
-import { Layers, Plus, Server, Sliders } from 'lucide-react';
+import React, { useState } from 'react';
+import { GripVertical, Layers, Server, Sliders } from 'lucide-react';
 import { IP_CATALOG } from '../core/presets.js';
 import {
   formatBytes,
@@ -10,10 +10,9 @@ import {
 
 /**
  * Interactive SoC Architecture Schematic:
- * - Rocket RISC-V Host (RoCC / RoCCGroup) + System DRAM
- * - TileLink System Bus / Crossbar (Payload DMA / MMIO / SPM)
- * - AutoLink Control Fabric (Dependencies / Slots / Job Launch)
- * - Attached Accelerator IP blocks with live bus taps, × remove, and "Design IP →" drill-down
+ * - Drag-and-drop IP Palette onto the TileLink + AutoLink Bus
+ * - Single-click any attached IP block to jump directly into its fine-grained Microarchitecture Designer
+ * - Click × on any IP block to detach it from the bus
  */
 export default function HardwareCanvas({
   spec,
@@ -25,6 +24,9 @@ export default function HardwareCanvas({
   onRemoveInstance,
   onDrillDownIp,
 }) {
+  const [draggingType, setDraggingType] = useState(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+
   const instances = spec.communication?.instances || {};
   const stages = spec.communication?.stages || [];
   const bufferSlots = spec.communication?.buffer_slots || {};
@@ -35,26 +37,54 @@ export default function HardwareCanvas({
   const instanceEntries = Object.entries(instances);
   const usesRoCCGroup = instanceEntries.length > 3;
 
-  // Schematic geometry
+  // Schematic geometry (reserve room for drop-slot when dragging)
   const ipCardW = 178;
-  const ipCardH = 128;
+  const ipCardH = 114;
   const ipGap = 24;
   const padX = 36;
-  const count = Math.max(1, instanceEntries.length);
+  const slotCount = instanceEntries.length + (isDragOver ? 1 : 0);
+  const count = Math.max(1, slotCount);
   const svgW = Math.max(880, padX * 2 + count * ipCardW + (count - 1) * ipGap);
-  const svgH = 420;
+  const svgH = 404;
 
-  const tileLinkY = 132;
-  const autoLinkY = 192;
-  const ipRowY = 256;
+  const tileLinkY = 128;
+  const autoLinkY = 186;
+  const ipRowY = 248;
 
   const busLeft = padX;
   const busRight = svgW - padX;
   const busW = busRight - busLeft;
 
-  // Center the IP row across the bus
-  const totalIpW = instanceEntries.length * ipCardW + Math.max(0, instanceEntries.length - 1) * ipGap;
+  const totalIpW = slotCount * ipCardW + Math.max(0, slotCount - 1) * ipGap;
   const ipStartX = Math.max(padX, (svgW - totalIpW) / 2);
+
+  const handleDragStart = (e, type) => {
+    setDraggingType(type);
+    e.dataTransfer.setData('text/plain', type);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    const droppedType = e.dataTransfer.getData('text/plain') || draggingType;
+    setIsDragOver(false);
+    setDraggingType(null);
+    if (droppedType && IP_CATALOG[droppedType]) {
+      onAddInstance(droppedType);
+    }
+  };
 
   return (
     <div className="tab-main">
@@ -63,38 +93,54 @@ export default function HardwareCanvas({
           <Layers size={15} color="#60a5fa" />
           <span>SoC Interconnect &amp; Accelerator Schematic</span>
           <span className="pane-subtitle">
-            {instanceEntries.length} IPs on TileLink · {usesRoCCGroup ? 'RoCCGroup' : 'Direct RoCC'}
+            Drag IPs onto the TileLink bus · Click any IP to open fine-grained designer
           </span>
         </div>
 
-        <div className="add-ip-bar">
-          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Attach IP to Bus:</span>
-          {Object.values(IP_CATALOG).map((item) => (
-            <button
-              key={item.type}
-              type="button"
-              className="btn btn-sm"
-              style={{ borderColor: item.border }}
-              onClick={() => onAddInstance(item.type)}
-            >
-              <Plus size={11} color={item.color} />
-              {item.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onSelect({ kind: 'soc' })}
-          >
-            <Sliders size={12} />
-            SoC Globals
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onSelect({ kind: 'soc' })}
+        >
+          <Sliders size={12} />
+          SoC Globals
+        </button>
       </div>
 
       <div className="pane-body">
-        {/* Interactive Bus / NoC Schematic SVG */}
-        <div className="schematic-wrap">
+        {/* Draggable IP Palette */}
+        <div className="ip-palette">
+          <span className="ip-palette-label">IP Library (drag onto bus):</span>
+          {Object.values(IP_CATALOG).map((item) => (
+            <div
+              key={item.type}
+              draggable
+              onDragStart={(e) => handleDragStart(e, item.type)}
+              onDragEnd={() => {
+                setDraggingType(null);
+                setIsDragOver(false);
+              }}
+              className="ip-palette-chip"
+              style={{
+                borderColor: item.border,
+                background: item.bg,
+              }}
+              title={`Drag ${item.label} onto the TileLink bus below`}
+            >
+              <GripVertical size={13} color={item.color} />
+              <span style={{ color: '#f8fafc', fontWeight: 600 }}>{item.label}</span>
+              <span style={{ color: 'var(--text-secondary)', fontSize: 10.5 }}>{item.role}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Interactive Bus / NoC Schematic SVG (Drop Target) */}
+        <div
+          className={`schematic-wrap ${isDragOver ? 'drop-active' : ''}`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
           <svg
             width={svgW}
             height={svgH}
@@ -104,20 +150,19 @@ export default function HardwareCanvas({
             <defs>
               <linearGradient id="tilelink-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#1d4ed8" stopOpacity="0.35" />
-                <stop offset="50%" stopColor="#2563eb" stopOpacity="0.48" />
+                <stop offset="50%" stopColor="#2563eb" stopOpacity="0.52" />
                 <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0.35" />
               </linearGradient>
               <linearGradient id="autolink-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#059669" stopOpacity="0.28" />
-                <stop offset="50%" stopColor="#10b981" stopOpacity="0.42" />
+                <stop offset="50%" stopColor="#10b981" stopOpacity="0.44" />
                 <stop offset="100%" stopColor="#059669" stopOpacity="0.28" />
               </linearGradient>
             </defs>
 
-            {/* TOP ROW: Rocket Core (left), RoCC / MMIO Controller (center), System DRAM (right) */}
             {/* Rocket Core */}
             <g
-              transform={`translate(${busLeft}, 22)`}
+              transform={`translate(${busLeft}, 20)`}
               style={{ cursor: 'pointer' }}
               onClick={() => onSelect({ kind: 'soc' })}
             >
@@ -150,7 +195,7 @@ export default function HardwareCanvas({
             {/* Rocket -> TileLink tap */}
             <line
               x1={busLeft + 90}
-              y1={90}
+              y1={88}
               x2={busLeft + 90}
               y2={tileLinkY}
               stroke="#3b82f6"
@@ -159,7 +204,7 @@ export default function HardwareCanvas({
             <circle cx={busLeft + 90} cy={tileLinkY} r="4" fill="#60a5fa" />
             <text
               x={busLeft + 98}
-              y={114}
+              y={111}
               fill="#93c5fd"
               fontSize="9.5"
               fontFamily="JetBrains Mono, monospace"
@@ -170,7 +215,7 @@ export default function HardwareCanvas({
             {/* Rocket -> AutoLink Root tap */}
             <line
               x1={busLeft + 210}
-              y1={90}
+              y1={88}
               x2={busLeft + 210}
               y2={autoLinkY}
               stroke={execMode === 'Manual' ? '#475569' : '#10b981'}
@@ -185,7 +230,7 @@ export default function HardwareCanvas({
             />
             <text
               x={busLeft + 218}
-              y={114}
+              y={111}
               fill={execMode === 'Manual' ? '#64748b' : '#6ee7b7'}
               fontSize="9.5"
               fontFamily="JetBrains Mono, monospace"
@@ -193,9 +238,9 @@ export default function HardwareCanvas({
               AutoLinkRoot
             </text>
 
-            {/* System DRAM (top right) */}
+            {/* System DRAM */}
             <g
-              transform={`translate(${busRight - 220}, 22)`}
+              transform={`translate(${busRight - 220}, 20)`}
               style={{ cursor: 'pointer' }}
               onClick={() => onSelect({ kind: 'soc' })}
             >
@@ -227,7 +272,7 @@ export default function HardwareCanvas({
             {/* DRAM -> TileLink tap */}
             <line
               x1={busRight - 110}
-              y1={90}
+              y1={88}
               x2={busRight - 110}
               y2={tileLinkY}
               stroke="#3b82f6"
@@ -236,7 +281,7 @@ export default function HardwareCanvas({
             <circle cx={busRight - 110} cy={tileLinkY} r="4" fill="#60a5fa" />
             <text
               x={busRight - 102}
-              y={114}
+              y={111}
               fill="#93c5fd"
               fontSize="9.5"
               fontFamily="JetBrains Mono, monospace"
@@ -251,8 +296,8 @@ export default function HardwareCanvas({
                 height={34}
                 rx={7}
                 fill="url(#tilelink-grad)"
-                stroke="#3b82f6"
-                strokeWidth="1.6"
+                stroke={isDragOver ? '#38bdf8' : '#3b82f6'}
+                strokeWidth={isDragOver ? 2.4 : 1.6}
               />
               <text
                 x={16}
@@ -311,224 +356,268 @@ export default function HardwareCanvas({
               </text>
             </g>
 
-            {/* ATTACHED IP NODES + BUS TAPS */}
-            {instanceEntries.length === 0 ? (
-              <g transform={`translate(${svgW / 2 - 170}, ${ipRowY + 20})`}>
+            {/* ATTACHED IP NODES (Single-click directly opens fine-grained designer!) */}
+            {instanceEntries.map(([name, inst], idx) => {
+              const cat = IP_CATALOG[inst.type] || IP_CATALOG.cgra;
+              const x = ipStartX + idx * (ipCardW + ipGap);
+              const y = ipRowY;
+              const isSelected = selection?.kind === 'instance' && selection.id === name;
+              const mappedStages = stages.filter((s) => s.endpoint === name);
+              const slots = bufferSlots[name];
+              const hasAutoLink = inst.type !== 'openfpga';
+
+              const tlTapX = x + 46;
+              const alTapX = x + ipCardW - 46;
+
+              let microLine = cat.role;
+              if (inst.type === 'cgra') {
+                const arch = getCgraArch(inst);
+                microLine = `${arch.rows}×${arch.cols} ${arch.topology} · ${arch.fu_types.length} FUs`;
+              } else if (inst.type === 'gemmini') {
+                const gArch = getGemminiArch(inst);
+                microLine = `${gArch.meshRows}×${gArch.meshCols} ${gArch.dataflow} · ${gArch.sp_capacity_kb}KB SP`;
+              } else if (inst.type === 'pool') {
+                microLine = `${inst.element_bits ?? 8}-bit · ${inst.line_buffer_entries ?? 128} linebuf`;
+              }
+
+              return (
+                <g key={name}>
+                  {/* TileLink vertical tap */}
+                  <line
+                    x1={tlTapX}
+                    y1={tileLinkY + 34}
+                    x2={tlTapX}
+                    y2={y}
+                    stroke="#3b82f6"
+                    strokeWidth="2.2"
+                  />
+                  <circle cx={tlTapX} cy={tileLinkY + 34} r="3.8" fill="#60a5fa" />
+                  <circle cx={tlTapX} cy={y} r="3.5" fill="#60a5fa" />
+
+                  {/* AutoLink vertical tap */}
+                  {hasAutoLink ? (
+                    <>
+                      <line
+                        x1={alTapX}
+                        y1={autoLinkY + 30}
+                        x2={alTapX}
+                        y2={y}
+                        stroke={execMode === 'Manual' ? '#475569' : '#10b981'}
+                        strokeWidth="1.8"
+                        strokeDasharray={execMode === 'Manual' ? '4 3' : undefined}
+                      />
+                      <circle
+                        cx={alTapX}
+                        cy={autoLinkY + 30}
+                        r="3.5"
+                        fill={execMode === 'Manual' ? '#64748b' : '#34d399'}
+                      />
+                      <circle
+                        cx={alTapX}
+                        cy={y}
+                        r="3.2"
+                        fill={execMode === 'Manual' ? '#64748b' : '#34d399'}
+                      />
+                    </>
+                  ) : null}
+
+                  {/* IP Hardware Block — single click opens fine-grained designer directly! */}
+                  <g
+                    transform={`translate(${x}, ${y})`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => onDrillDownIp(name)}
+                  >
+                    <title>Click to open {name} ({cat.label}) microarchitecture designer</title>
+                    <rect
+                      width={ipCardW}
+                      height={ipCardH}
+                      rx={10}
+                      fill="#141d2e"
+                      stroke={isSelected ? '#38bdf8' : cat.color}
+                      strokeWidth={isSelected ? 2.4 : 1.5}
+                    />
+                    <rect width={ipCardW} height={5} rx={2} fill={cat.color} />
+
+                    {/* Remove × button */}
+                    <g
+                      transform={`translate(${ipCardW - 24}, 12)`}
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveInstance(name);
+                      }}
+                    >
+                      <title>Detach {name} from TileLink bus</title>
+                      <rect
+                        width={17}
+                        height={17}
+                        rx={4}
+                        fill="rgba(244, 63, 94, 0.14)"
+                        stroke="rgba(244, 63, 94, 0.45)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={8.5}
+                        y={12.5}
+                        textAnchor="middle"
+                        fill="#fda4af"
+                        fontSize="12"
+                        fontWeight="700"
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        ×
+                      </text>
+                    </g>
+
+                    <text
+                      x={12}
+                      y={28}
+                      fill="#f8fafc"
+                      fontSize="13.5"
+                      fontWeight="700"
+                      fontFamily="JetBrains Mono, monospace"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {name}
+                    </text>
+
+                    <text
+                      x={12}
+                      y={46}
+                      fill={cat.color}
+                      fontSize="10.5"
+                      fontWeight="600"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {cat.label}
+                    </text>
+
+                    <text
+                      x={12}
+                      y={66}
+                      fill="#94a3b8"
+                      fontSize="10"
+                      fontFamily="JetBrains Mono, monospace"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {microLine}
+                    </text>
+
+                    <text
+                      x={12}
+                      y={84}
+                      fill="#64748b"
+                      fontSize="10"
+                      fontFamily="JetBrains Mono, monospace"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {slots ? `slots:${slots} · ` : ''}
+                      {mappedStages.length} task{mappedStages.length === 1 ? '' : 's'}
+                    </text>
+
+                    <text
+                      x={12}
+                      y={102}
+                      fill={cat.color}
+                      fontSize="9.5"
+                      fontWeight="600"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      Click to design microarch →
+                    </text>
+                  </g>
+                </g>
+              );
+            })}
+
+            {/* Live Drop-Slot Preview when dragging an IP from the Palette */}
+            {isDragOver ? (
+              (() => {
+                const idx = instanceEntries.length;
+                const x = ipStartX + idx * (ipCardW + ipGap);
+                const y = ipRowY;
+                const cat = IP_CATALOG[draggingType] || IP_CATALOG.cgra;
+                return (
+                  <g>
+                    <line
+                      x1={x + 46}
+                      y1={tileLinkY + 34}
+                      x2={x + 46}
+                      y2={y}
+                      stroke="#38bdf8"
+                      strokeWidth="2.2"
+                      strokeDasharray="4 3"
+                    />
+                    <line
+                      x1={x + ipCardW - 46}
+                      y1={autoLinkY + 30}
+                      x2={x + ipCardW - 46}
+                      y2={y}
+                      stroke="#34d399"
+                      strokeWidth="1.8"
+                      strokeDasharray="4 3"
+                    />
+                    <g transform={`translate(${x}, ${y})`}>
+                      <rect
+                        width={ipCardW}
+                        height={ipCardH}
+                        rx={10}
+                        fill="rgba(56, 189, 248, 0.1)"
+                        stroke="#38bdf8"
+                        strokeWidth="2"
+                        strokeDasharray="6 4"
+                      />
+                      <text
+                        x={ipCardW / 2}
+                        y={ipCardH / 2 - 4}
+                        textAnchor="middle"
+                        fill="#7dd3fc"
+                        fontSize="12"
+                        fontWeight="700"
+                      >
+                        Drop to Attach
+                      </text>
+                      <text
+                        x={ipCardW / 2}
+                        y={ipCardH / 2 + 15}
+                        textAnchor="middle"
+                        fill={cat.color}
+                        fontSize="11"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {cat.label}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })()
+            ) : null}
+
+            {instanceEntries.length === 0 && !isDragOver ? (
+              <g transform={`translate(${svgW / 2 - 180}, ${ipRowY + 14})`}>
                 <rect
-                  width={340}
-                  height={72}
+                  width={360}
+                  height={78}
                   rx={10}
                   fill="rgba(15, 23, 42, 0.7)"
                   stroke="#475569"
                   strokeDasharray="6 4"
                 />
                 <text
-                  x={170}
-                  y={32}
+                  x={180}
+                  y={34}
                   textAnchor="middle"
                   fill="#94a3b8"
                   fontSize="12.5"
                   fontWeight="600"
                 >
-                  No Accelerators Attached to TileLink
+                  Drag an IP from the Palette above onto the Bus
                 </text>
-                <text x={170} y={52} textAnchor="middle" fill="#64748b" fontSize="11">
-                  Click &quot;+ Gemmini / VectorCGRA / Pool / AES&quot; above to attach an IP
+                <text x={180} y={54} textAnchor="middle" fill="#64748b" fontSize="11">
+                  Gemmini · VectorCGRA · Pool · AES · OpenFPGA
                 </text>
               </g>
-            ) : (
-              instanceEntries.map(([name, inst], idx) => {
-                const cat = IP_CATALOG[inst.type] || IP_CATALOG.cgra;
-                const x = ipStartX + idx * (ipCardW + ipGap);
-                const y = ipRowY;
-                const isSelected = selection?.kind === 'instance' && selection.id === name;
-                const mappedStages = stages.filter((s) => s.endpoint === name);
-                const slots = bufferSlots[name];
-                const hasAutoLink = inst.type !== 'openfpga';
-
-                const tlTapX = x + 46;
-                const alTapX = x + ipCardW - 46;
-
-                let microLine = cat.role;
-                if (inst.type === 'cgra') {
-                  const arch = getCgraArch(inst);
-                  microLine = `${arch.rows}×${arch.cols} ${arch.topology} · ${arch.fu_types.length} FUs`;
-                } else if (inst.type === 'gemmini') {
-                  const gArch = getGemminiArch(inst);
-                  microLine = `${gArch.meshRows}×${gArch.meshCols} ${gArch.dataflow} · ${gArch.sp_capacity_kb}KB SP`;
-                } else if (inst.type === 'pool') {
-                  microLine = `${inst.element_bits ?? 8}-bit · ${inst.line_buffer_entries ?? 128} linebuf`;
-                }
-
-                return (
-                  <g key={name}>
-                    {/* TileLink vertical tap (payload) */}
-                    <line
-                      x1={tlTapX}
-                      y1={tileLinkY + 34}
-                      x2={tlTapX}
-                      y2={y}
-                      stroke="#3b82f6"
-                      strokeWidth="2.2"
-                    />
-                    <circle cx={tlTapX} cy={tileLinkY + 34} r="3.8" fill="#60a5fa" />
-                    <circle cx={tlTapX} cy={y} r="3.5" fill="#60a5fa" />
-
-                    {/* AutoLink vertical tap (control) */}
-                    {hasAutoLink ? (
-                      <>
-                        <line
-                          x1={alTapX}
-                          y1={autoLinkY + 30}
-                          x2={alTapX}
-                          y2={y}
-                          stroke={execMode === 'Manual' ? '#475569' : '#10b981'}
-                          strokeWidth="1.8"
-                          strokeDasharray={execMode === 'Manual' ? '4 3' : undefined}
-                        />
-                        <circle
-                          cx={alTapX}
-                          cy={autoLinkY + 30}
-                          r="3.5"
-                          fill={execMode === 'Manual' ? '#64748b' : '#34d399'}
-                        />
-                        <circle
-                          cx={alTapX}
-                          cy={y}
-                          r="3.2"
-                          fill={execMode === 'Manual' ? '#64748b' : '#34d399'}
-                        />
-                      </>
-                    ) : null}
-
-                    {/* IP Hardware Block */}
-                    <g
-                      transform={`translate(${x}, ${y})`}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => onSelect({ kind: 'instance', id: name })}
-                      onDoubleClick={() => onDrillDownIp(name)}
-                    >
-                      <rect
-                        width={ipCardW}
-                        height={ipCardH}
-                        rx={10}
-                        fill="#141d2e"
-                        stroke={isSelected ? '#38bdf8' : cat.color}
-                        strokeWidth={isSelected ? 2.5 : 1.5}
-                      />
-                      {/* Top accent bar */}
-                      <rect width={ipCardW} height={5} rx={2} fill={cat.color} />
-
-                      {/* Remove × button */}
-                      <g
-                        transform={`translate(${ipCardW - 24}, 12)`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRemoveInstance(name);
-                        }}
-                      >
-                        <title>Detach {name} from SoC</title>
-                        <rect
-                          width={17}
-                          height={17}
-                          rx={4}
-                          fill="rgba(244, 63, 94, 0.14)"
-                          stroke="rgba(244, 63, 94, 0.45)"
-                          strokeWidth="1"
-                        />
-                        <text
-                          x={8.5}
-                          y={12.5}
-                          textAnchor="middle"
-                          fill="#fda4af"
-                          fontSize="12"
-                          fontWeight="700"
-                        >
-                          ×
-                        </text>
-                      </g>
-
-                      {/* Instance Name */}
-                      <text
-                        x={12}
-                        y={27}
-                        fill="#f8fafc"
-                        fontSize="13.5"
-                        fontWeight="700"
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {name}
-                      </text>
-
-                      {/* IP Type Label */}
-                      <text
-                        x={12}
-                        y={44}
-                        fill={cat.color}
-                        fontSize="10.5"
-                        fontWeight="600"
-                      >
-                        {cat.label}
-                      </text>
-
-                      {/* Microarchitecture summary */}
-                      <text
-                        x={12}
-                        y={62}
-                        fill="#94a3b8"
-                        fontSize="10"
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {microLine}
-                      </text>
-
-                      {/* Slots / Stages info */}
-                      <text
-                        x={12}
-                        y={79}
-                        fill="#64748b"
-                        fontSize="10"
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {slots ? `slots:${slots} · ` : ''}
-                        {mappedStages.length} stage{mappedStages.length === 1 ? '' : 's'}
-                      </text>
-
-                      {/* Design IP Drill-Down Button */}
-                      <g
-                        transform={`translate(12, ${ipCardH - 34})`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDrillDownIp(name);
-                        }}
-                      >
-                        <rect
-                          width={ipCardW - 24}
-                          height={24}
-                          rx={6}
-                          fill={cat.bg}
-                          stroke={cat.color}
-                          strokeWidth="1.2"
-                        />
-                        <text
-                          x={(ipCardW - 24) / 2}
-                          y={15.5}
-                          textAnchor="middle"
-                          fill="#f8fafc"
-                          fontSize="10.5"
-                          fontWeight="600"
-                          style={{ pointerEvents: 'none' }}
-                        >
-                          Design {cat.label} →
-                        </text>
-                      </g>
-                    </g>
-                  </g>
-                );
-              })
-            )}
+            ) : null}
           </svg>
         </div>
 

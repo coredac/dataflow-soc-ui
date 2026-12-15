@@ -397,10 +397,14 @@ function GenericTaskMappingView({ stage, inst }) {
   );
 }
 
-export default function TaskMappingView({ stageName, spec, onBack }) {
-  const stage = (spec.communication?.stages || []).find((s) => s.name === stageName);
+export default function TaskMappingView({ stageName, spec, onBack, onSelectStage }) {
+  const stages = spec.communication?.stages || [];
+  const stage = stages.find((s) => s.name === stageName);
   const inst = stage ? spec.communication?.instances?.[stage.endpoint] : null;
   const slots = stage ? spec.communication?.buffer_slots?.[stage.endpoint] : 0;
+  const fusedPeers = stage?.endpoint
+    ? stages.filter((s) => s.endpoint === stage.endpoint)
+    : [];
 
   if (!stage || !inst) {
     return (
@@ -455,6 +459,28 @@ export default function TaskMappingView({ stageName, spec, onBack }) {
       </div>
 
       <div className="pane-body">
+        {fusedPeers.length > 1 ? (
+          <div className="diag-item info" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <span>
+              <strong>Amoeba Fused IP ({stage.endpoint}):</strong> {fusedPeers.length} tasks share
+              this physical accelerator ({fusedPeers.map((p) => p.name).join(' + ')}) using resident
+              control-memory / job-slot multiplexing.
+            </span>
+            <div className="segmented">
+              {fusedPeers.map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  className={p.name === stage.name ? 'active' : ''}
+                  onClick={() => onSelectStage?.(p.name)}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {inst.type === 'cgra' ? (
           <CgraIiMappingView stage={stage} inst={inst} />
         ) : inst.type === 'gemmini' ? (

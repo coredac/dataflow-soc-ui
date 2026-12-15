@@ -144,6 +144,10 @@ export default function App() {
               stageName={drillDownTask}
               spec={spec}
               onBack={() => setDrillDownTask(null)}
+              onSelectStage={(nextName) => {
+                setSelection({ kind: 'stage', id: nextName });
+                setDrillDownTask(nextName);
+              }}
             />
           ) : (
             <DataflowGraph
@@ -167,8 +171,8 @@ export default function App() {
                 setSpec(socActions.clearTaskAssignments(socActions.loadRuntimeGraph(spec, graphObj)));
                 setSelection({ kind: 'soc' });
               }}
-              onAmoebaAutoMap={() => {
-                setSpec(socActions.amoebaAutoMap(spec));
+              onAmoebaAutoMap={(opts) => {
+                setSpec(socActions.amoebaAutoMap(spec, opts));
               }}
               onClearAssignments={() => {
                 setSpec(socActions.clearTaskAssignments(spec));
@@ -177,6 +181,11 @@ export default function App() {
               onInspectTaskMapping={(stageName) => {
                 setSelection({ kind: 'stage', id: stageName });
                 setDrillDownTask(stageName);
+              }}
+              onDrillDownIp={(ipName) => {
+                setSelection({ kind: 'instance', id: ipName });
+                setActiveTab('arch');
+                setDrillDownIp(ipName);
               }}
             />
           )
