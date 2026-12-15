@@ -1,6 +1,8 @@
 # Dataflow SoC UI
 
-Visual Dataflow SoC Designer, AutoLink Graph Explorer, and Hardware Contract Validator for [coredac/CGRA-SoC](https://github.com/coredac/CGRA-SoC).
+Visual Dataflow SoC Designer, AutoLink Graph Explorer, and Hardware Contract Validator for [coredac/CGRA-SoC](https://github.com/coredac/CGRA-SoC) and [coredac/amoeba](https://github.com/coredac/amoeba).
+
+**Live Online Demo:** https://coredac.github.io/dataflow-soc-ui/
 
 ## Features (v1)
 
