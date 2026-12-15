@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Cpu, Download, Grid, Sliders } from 'lucide-react';
+import { ArrowLeft, Cpu, Download, Grid, Sliders, ZoomIn, ZoomOut } from 'lucide-react';
 import { IP_CATALOG } from '../core/presets.js';
 import {
   getCgraArch,
@@ -23,7 +23,7 @@ const ALL_CGRA_FUS = [
   'fmul',
 ];
 
-function CgraFlowDesigner({ name, inst, spec, onUpdateInstance }) {
+function CgraFlowDesigner({ name, inst, spec, zoom, onUpdateInstance }) {
   const arch = getCgraArch(inst);
   const [selectedTile, setSelectedTile] = useState(null); // "r,c" or null (all tiles)
 
@@ -156,7 +156,12 @@ function CgraFlowDesigner({ name, inst, spec, onUpdateInstance }) {
 
       {/* CGRA-Flow Style 2D Tile Mesh Canvas */}
       <div className="cgra-mesh-wrap">
-        <svg width={svgW} height={svgH} viewBox={`0 0 ${svgW} ${svgH}`}>
+        <svg
+          width={Math.round(svgW * zoom)}
+          height={Math.round(svgH * zoom)}
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          style={{ flexShrink: 0 }}
+        >
           {/* West-side Data SPM Banks */}
           {Array.from({ length: arch.rows }).map((_, r) => {
             const y = gridY + r * (tileSize + gap);
@@ -519,6 +524,8 @@ export default function IpDetailDesigner({
   onBack,
   onUpdateInstance,
 }) {
+  const [zoom, setZoom] = useState(1);
+  const clampZoom = (z) => Math.max(0.5, Math.min(1.8, Math.round(z * 10) / 10));
   const inst = spec.communication?.instances?.[instanceName];
   if (!inst) {
     return (
@@ -562,9 +569,27 @@ export default function IpDetailDesigner({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 11.5 }}>
-          <Sliders size={12} />
-          Use the right Inspector to tune SoC-level ports, buffer slots &amp; capacities
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="segmented" role="group" aria-label="Zoom Controls">
+            <button type="button" onClick={() => setZoom((z) => clampZoom(z - 0.1))} title="Zoom Out">
+              <ZoomOut size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              title="Reset Zoom"
+              style={{ fontFamily: 'var(--font-mono)', minWidth: 46 }}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button type="button" onClick={() => setZoom((z) => clampZoom(z + 0.1))} title="Zoom In">
+              <ZoomIn size={13} />
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 11.5 }}>
+            <Sliders size={12} />
+            Tune ports &amp; slots in right Inspector
+          </div>
         </div>
       </div>
 
@@ -574,6 +599,7 @@ export default function IpDetailDesigner({
             name={instanceName}
             inst={inst}
             spec={spec}
+            zoom={zoom}
             onUpdateInstance={onUpdateInstance}
           />
         ) : inst.type === 'gemmini' ? (

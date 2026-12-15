@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { GitBranch, Plus, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import { GitBranch, Plus, RefreshCw, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { IP_CATALOG, RUNTIME_GRAPHS } from '../core/presets.js';
+import SocSchematicSvg from './SocSchematicSvg.jsx';
 
 /**
  * Compute layered DAG layout over "Execution Units":
@@ -169,6 +170,7 @@ function computeTaskflowLayout(stages, dependencies, fusionGroups) {
 
 export default function DataflowGraph({
   spec,
+  execMode,
   selection,
   onSelect,
   onAddStage,
@@ -182,6 +184,9 @@ export default function DataflowGraph({
   onDrillDownIp,
 }) {
   const svgRef = useRef(null);
+  const [dagZoom, setDagZoom] = useState(1);
+  const [socZoom, setSocZoom] = useState(0.75);
+  const clampZoom = (z) => Math.max(0.45, Math.min(1.8, Math.round(z * 10) / 10));
   const [hoveredEndpoint, setHoveredEndpoint] = useState(null);
   const [hoveredTask, setHoveredTask] = useState(null);
   // Pointer drag state for Drag-to-Fuse (Task A -> Task B)
@@ -369,6 +374,21 @@ export default function DataflowGraph({
         </div>
 
         <div className="dag-toolbar">
+          <div className="segmented" role="group" aria-label="DAG Zoom Controls">
+            <button type="button" onClick={() => setDagZoom((z) => clampZoom(z - 0.1))} title="Zoom Out DAG">
+              <ZoomOut size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDagZoom(1)}
+              style={{ fontFamily: 'var(--font-mono)', minWidth: 42 }}
+            >
+              {Math.round(dagZoom * 100)}%
+            </button>
+            <button type="button" onClick={() => setDagZoom((z) => clampZoom(z + 0.1))} title="Zoom In DAG">
+              <ZoomIn size={12} />
+            </button>
+          </div>
           <button
             type="button"
             className="btn btn-sm btn-emerald"
@@ -443,10 +463,10 @@ export default function DataflowGraph({
         <div className="dag-svg-wrap" style={{ minHeight: 310 }}>
           <svg
             ref={svgRef}
-            width={layout.width}
-            height={layout.height}
+            width={Math.round(layout.width * dagZoom)}
+            height={Math.round(layout.height * dagZoom)}
             viewBox={`0 0 ${layout.width} ${layout.height}`}
-            style={{ display: 'block', margin: '0 auto', userSelect: 'none' }}
+            style={{ display: 'block', margin: '0 auto', userSelect: 'none', flexShrink: 0 }}
             onPointerMove={handleSvgPointerMove}
             onPointerUp={handleSvgPointerUp}
             onPointerLeave={handleSvgPointerUp}
@@ -818,88 +838,54 @@ export default function DataflowGraph({
           </svg>
         </div>
 
-        {/* Clean SoC Target Hardware Strip (No spaghetti lines! Used = soft tint, Unused = dimmed gray) */}
+        {/* Live SoC Architecture Carry-Over (Used = Tinted, Unused = Dimmed Gray) */}
         <div className="hw-strip">
           <div className="mem-map-header">
-            <span>SoC Target Hardware IPs (Used = Tinted · Unused = Dimmed Gray)</span>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Hover an IP to highlight its tasks · Click an IP to edit microarchitecture
-            </span>
-          </div>
-
-          <div className="hw-strip-grid">
-            {Object.entries(instances).map(([name, inst]) => {
-              const cat = IP_CATALOG[inst.type] || IP_CATALOG.cgra;
-              const assignedTasks = tasksByEndpoint[name] || [];
-              const isUsed = assignedTasks.length > 0;
-              const isHighlighted =
-                hoveredEndpoint === name ||
-                (hoveredTask &&
-                  stages.find((s) => s.name === hoveredTask)?.endpoint === name);
-
-              // Check if tasks on this IP are fused or time-multiplexed
-              const fusedHere = fusionGroups.some(
-                (g) => g.tasks.length > 1 && g.tasks.every((t) => assignedTasks.some((a) => a.name === t)),
-              );
-
-              return (
-                <div
-                  key={name}
-                  className={`hw-strip-card ${isUsed ? '' : 'unused'} ${isHighlighted ? 'highlighted' : ''}`}
-                  style={
-                    isUsed
-                      ? {
-                          background: cat.bg,
-                          borderColor: isHighlighted ? '#38bdf8' : cat.border,
-                        }
-                      : undefined
-                  }
-                  onMouseEnter={() => setHoveredEndpoint(name)}
-                  onMouseLeave={() => setHoveredEndpoint(null)}
-                  onClick={() => onDrillDownIp(name)}
+            <span>Target SoC Architecture (Carried over from Design · Used = Tinted · Unused = Dimmed)</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Hover IP to highlight tasks · Click IP to edit microarch
+              </span>
+              <div className="segmented" role="group" aria-label="SoC Preview Zoom">
+                <button
+                  type="button"
+                  onClick={() => setSocZoom((z) => clampZoom(z - 0.1))}
+                  title="Zoom Out SoC"
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>{name}</strong>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        color: isUsed ? cat.color : 'var(--text-muted)',
-                      }}
-                    >
-                      {cat.label}
-                    </span>
-                  </div>
-
-                  {isUsed ? (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                      {assignedTasks.map((t) => (
-                        <span key={t.name} className="ip-meta-chip">
-                          {t.name}
-                        </span>
-                      ))}
-                      {assignedTasks.length > 1 ? (
-                        <span
-                          style={{
-                            fontSize: 9.5,
-                            fontFamily: 'var(--font-mono)',
-                            color: fusedHere ? '#fde68a' : '#93c5fd',
-                            alignSelf: 'center',
-                          }}
-                        >
-                          {fusedHere ? '· fused' : '· shared (time-mux)'}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                      Unused
-                    </span>
-                  )}
-                </div>
-              );
-            })}
+                  <ZoomOut size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSocZoom(0.75)}
+                  style={{ fontFamily: 'var(--font-mono)', minWidth: 42 }}
+                >
+                  {Math.round(socZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSocZoom((z) => clampZoom(z + 0.1))}
+                  title="Zoom In SoC"
+                >
+                  <ZoomIn size={12} />
+                </button>
+              </div>
+            </div>
           </div>
+
+          <SocSchematicSvg
+            spec={spec}
+            execMode={execMode}
+            mode="mapping"
+            zoom={socZoom}
+            tasksByEndpoint={tasksByEndpoint}
+            fusionGroups={fusionGroups}
+            hoveredEndpoint={hoveredEndpoint}
+            hoveredTaskEndpoint={
+              hoveredTask ? stages.find((s) => s.name === hoveredTask)?.endpoint : null
+            }
+            onHoverEndpoint={setHoveredEndpoint}
+            onDrillDownIp={onDrillDownIp}
+          />
         </div>
 
         {Object.keys(buffers).length > 0 ? (
