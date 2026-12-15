@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { GitBranch, Plus, RefreshCw, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { GitBranch, Maximize2, Plus, RefreshCw, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { IP_CATALOG, RUNTIME_GRAPHS } from '../core/presets.js';
+import { usePanZoom } from '../core/usePanZoom.js';
 import SocSchematicSvg from './SocSchematicSvg.jsx';
 
 /**
@@ -183,10 +184,17 @@ export default function DataflowGraph({
   onInspectTaskMapping,
   onDrillDownIp,
 }) {
-  const svgRef = useRef(null);
-  const [dagZoom, setDagZoom] = useState(1);
-  const [socZoom, setSocZoom] = useState(0.75);
-  const clampZoom = (z) => Math.max(0.45, Math.min(1.8, Math.round(z * 10) / 10));
+  const {
+    containerRef: dagContainerRef,
+    view: dagView,
+    isPanning: isDagPanning,
+    onBackgroundPointerDown: onDagBgDown,
+    onBackgroundPointerMove: onDagBgMove,
+    onBackgroundPointerUp: onDagBgUp,
+    zoomBy: zoomDagBy,
+    resetView: resetDagView,
+    clientToWorld: dagClientToWorld,
+  } = usePanZoom({ initialZoom: 0.92 });
   const [hoveredEndpoint, setHoveredEndpoint] = useState(null);
   const [hoveredTask, setHoveredTask] = useState(null);
   // Pointer drag state for Drag-to-Fuse (Task A -> Task B)
@@ -238,20 +246,10 @@ export default function DataflowGraph({
     return boxes;
   }, [layout.units]);
 
-  const clientToSvg = (clientX, clientY) => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const rect = svg.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) * layout.width) / rect.width,
-      y: ((clientY - rect.top) * layout.height) / rect.height,
-    };
-  };
-
   const handleTaskPointerDown = (e, stageName) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    const pt = clientToSvg(e.clientX, e.clientY);
+    const pt = dagClientToWorld(e.clientX, e.clientY);
     setDragTask({
       name: stageName,
       startX: pt.x,
@@ -263,8 +261,11 @@ export default function DataflowGraph({
   };
 
   const handleSvgPointerMove = (e) => {
-    if (!dragTask) return;
-    const pt = clientToSvg(e.clientX, e.clientY);
+    if (!dragTask) {
+      onDagBgMove(e);
+      return;
+    }
+    const pt = dagClientToWorld(e.clientX, e.clientY);
     const moved = dragTask.moved || Math.hypot(pt.x - dragTask.startX, pt.y - dragTask.startY) >= 8;
     setDragTask((prev) => (prev ? { ...prev, curX: pt.x, curY: pt.y, moved } : null));
 
@@ -282,7 +283,10 @@ export default function DataflowGraph({
   };
 
   const handleSvgPointerUp = () => {
-    if (!dragTask) return;
+    if (!dragTask) {
+      onDagBgUp();
+      return;
+    }
     const finished = dragTask;
     const target = fuseTarget;
     setDragTask(null);
@@ -374,21 +378,6 @@ export default function DataflowGraph({
         </div>
 
         <div className="dag-toolbar">
-          <div className="segmented" role="group" aria-label="DAG Zoom Controls">
-            <button type="button" onClick={() => setDagZoom((z) => clampZoom(z - 0.1))} title="Zoom Out DAG">
-              <ZoomOut size={12} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDagZoom(1)}
-              style={{ fontFamily: 'var(--font-mono)', minWidth: 42 }}
-            >
-              {Math.round(dagZoom * 100)}%
-            </button>
-            <button type="button" onClick={() => setDagZoom((z) => clampZoom(z + 0.1))} title="Zoom In DAG">
-              <ZoomIn size={12} />
-            </button>
-          </div>
           <button
             type="button"
             className="btn btn-sm btn-emerald"
@@ -459,17 +448,45 @@ export default function DataflowGraph({
           </div>
         ) : null}
 
-        {/* Animated Taskflow DAG with Drag-to-Fuse Boxes */}
-        <div className="dag-svg-wrap" style={{ minHeight: 310 }}>
+        {/* Animated Taskflow DAG with Drag-to-Fuse Boxes + Smooth Pan & Wheel Zoom */}
+        <div
+          ref={dagContainerRef}
+          className="dag-svg-wrap panzoom-viewport"
+          style={{
+            height: 330,
+            minHeight: 300,
+            flex: 'none',
+            cursor: isDagPanning ? 'grabbing' : 'grab',
+          }}
+          onPointerDown={onDagBgDown}
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={handleSvgPointerUp}
+          onPointerLeave={handleSvgPointerUp}
+        >
+          <div className="canvas-hud" onPointerDown={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => zoomDagBy(-0.15)} title="Zoom Out DAG">
+              <ZoomOut size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={resetDagView}
+              title="Reset Pan & Zoom"
+              style={{ fontFamily: 'var(--font-mono)', minWidth: 44 }}
+            >
+              {Math.round(dagView.zoom * 100)}%
+            </button>
+            <button type="button" onClick={() => zoomDagBy(0.15)} title="Zoom In DAG">
+              <ZoomIn size={12} />
+            </button>
+            <button type="button" onClick={resetDagView} title="Recenter View">
+              <Maximize2 size={11} />
+            </button>
+          </div>
+
           <svg
-            ref={svgRef}
-            width={Math.round(layout.width * dagZoom)}
-            height={Math.round(layout.height * dagZoom)}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            style={{ display: 'block', margin: '0 auto', userSelect: 'none', flexShrink: 0 }}
-            onPointerMove={handleSvgPointerMove}
-            onPointerUp={handleSvgPointerUp}
-            onPointerLeave={handleSvgPointerUp}
+            width="100%"
+            height="100%"
+            style={{ display: 'block', userSelect: 'none' }}
           >
             <defs>
               <marker
@@ -495,6 +512,8 @@ export default function DataflowGraph({
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
               </marker>
             </defs>
+
+            <g transform={`translate(${dagView.panX}, ${dagView.panY}) scale(${dagView.zoom})`}>
 
             {/* Layer 1: Animated Flowing Data Edges */}
             {renderedEdges.map(({ dep, idx, pathD }) => {
@@ -835,6 +854,7 @@ export default function DataflowGraph({
                 </text>
               </g>
             ) : null}
+            </g>
           </svg>
         </div>
 
@@ -842,41 +862,16 @@ export default function DataflowGraph({
         <div className="hw-strip">
           <div className="mem-map-header">
             <span>Target SoC Architecture (Carried over from Design · Used = Tinted · Unused = Dimmed)</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Hover IP to highlight tasks · Click IP to edit microarch
-              </span>
-              <div className="segmented" role="group" aria-label="SoC Preview Zoom">
-                <button
-                  type="button"
-                  onClick={() => setSocZoom((z) => clampZoom(z - 0.1))}
-                  title="Zoom Out SoC"
-                >
-                  <ZoomOut size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSocZoom(0.75)}
-                  style={{ fontFamily: 'var(--font-mono)', minWidth: 42 }}
-                >
-                  {Math.round(socZoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSocZoom((z) => clampZoom(z + 0.1))}
-                  title="Zoom In SoC"
-                >
-                  <ZoomIn size={12} />
-                </button>
-              </div>
-            </div>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Wheel to zoom · Drag background to pan · Hover IP to highlight tasks · Click IP to edit
+            </span>
           </div>
 
           <SocSchematicSvg
             spec={spec}
             execMode={execMode}
             mode="mapping"
-            zoom={socZoom}
+            initialZoom={0.72}
             tasksByEndpoint={tasksByEndpoint}
             fusionGroups={fusionGroups}
             hoveredEndpoint={hoveredEndpoint}

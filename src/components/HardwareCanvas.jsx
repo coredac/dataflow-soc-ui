@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { GripVertical, Layers, Server, Sliders, ZoomIn, ZoomOut } from 'lucide-react';
+import { GripVertical, Layers, Server, Sliders } from 'lucide-react';
 import { IP_CATALOG } from '../core/presets.js';
 import { formatBytes, formatHex } from '../core/socModel.js';
 import SocSchematicSvg from './SocSchematicSvg.jsx';
@@ -16,9 +16,6 @@ export default function HardwareCanvas({
   onDrillDownIp,
 }) {
   const [draggingPaletteType, setDraggingPaletteType] = useState(null);
-  const [zoom, setZoom] = useState(1);
-
-  const clampZoom = (z) => Math.max(0.5, Math.min(1.8, Math.round(z * 10) / 10));
 
   const handlePaletteDragStart = (e, type) => {
     setDraggingPaletteType(type);
@@ -33,45 +30,18 @@ export default function HardwareCanvas({
           <Layers size={15} color="#60a5fa" />
           <span>SoC Interconnect &amp; Accelerator Schematic</span>
           <span className="pane-subtitle">
-            Drag IPs anywhere · Drag placed IPs to rearrange · Click IP to design microarch
+            Scroll wheel to zoom · Drag background to pan · Drag IPs to place/move · Click IP to design
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div className="segmented" role="group" aria-label="Zoom Controls">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampZoom(z - 0.1))}
-              title="Zoom Out"
-            >
-              <ZoomOut size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              title="Reset Zoom to 100%"
-              style={{ fontFamily: 'var(--font-mono)', minWidth: 46 }}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => clampZoom(z + 0.1))}
-              title="Zoom In"
-            >
-              <ZoomIn size={13} />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onSelect({ kind: 'soc' })}
-          >
-            <Sliders size={12} />
-            SoC Globals
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onSelect({ kind: 'soc' })}
+        >
+          <Sliders size={12} />
+          SoC Globals
+        </button>
       </div>
 
       <div className="pane-body">
@@ -98,12 +68,12 @@ export default function HardwareCanvas({
           ))}
         </div>
 
-        {/* Shared Interactive SoC Schematic */}
+        {/* Shared Interactive Pan/Zoom SoC Schematic */}
         <SocSchematicSvg
           spec={spec}
           execMode={execMode}
           mode="design"
-          zoom={zoom}
+          initialZoom={0.95}
           selection={selection}
           draggingPaletteType={draggingPaletteType}
           onSelectSoc={() => onSelect({ kind: 'soc' })}

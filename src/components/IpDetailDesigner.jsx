@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Cpu, Download, Grid, Sliders, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Cpu, Download, Grid, Maximize2, Sliders, ZoomIn, ZoomOut } from 'lucide-react';
 import { IP_CATALOG } from '../core/presets.js';
 import {
   getCgraArch,
   getGemminiArch,
   toCgraArchYaml,
 } from '../core/socModel.js';
+import { usePanZoom } from '../core/usePanZoom.js';
 
 const ALL_CGRA_FUS = [
   'add',
@@ -23,9 +24,19 @@ const ALL_CGRA_FUS = [
   'fmul',
 ];
 
-function CgraFlowDesigner({ name, inst, spec, zoom, onUpdateInstance }) {
+function CgraFlowDesigner({ name, inst, spec, onUpdateInstance }) {
   const arch = getCgraArch(inst);
   const [selectedTile, setSelectedTile] = useState(null); // "r,c" or null (all tiles)
+  const {
+    containerRef,
+    view,
+    isPanning,
+    onBackgroundPointerDown,
+    onBackgroundPointerMove,
+    onBackgroundPointerUp,
+    zoomBy,
+    resetView,
+  } = usePanZoom({ initialZoom: 1 });
 
   const updateArch = (patch) => {
     onUpdateInstance(name, {
@@ -154,14 +165,40 @@ function CgraFlowDesigner({ name, inst, spec, zoom, onUpdateInstance }) {
         </button>
       </div>
 
-      {/* CGRA-Flow Style 2D Tile Mesh Canvas */}
-      <div className="cgra-mesh-wrap">
+      {/* CGRA-Flow Style 2D Tile Mesh Canvas with Pan & Wheel Zoom */}
+      <div
+        ref={containerRef}
+        className="cgra-mesh-wrap panzoom-viewport"
+        style={{ height: 420, cursor: isPanning ? 'grabbing' : 'grab', padding: 0 }}
+        onPointerDown={onBackgroundPointerDown}
+        onPointerMove={onBackgroundPointerMove}
+        onPointerUp={onBackgroundPointerUp}
+        onPointerLeave={onBackgroundPointerUp}
+      >
+        <div className="canvas-hud" onPointerDown={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => zoomBy(-0.15)} title="Zoom Out">
+            <ZoomOut size={12} />
+          </button>
+          <button
+            type="button"
+            onClick={resetView}
+            style={{ fontFamily: 'var(--font-mono)', minWidth: 44 }}
+          >
+            {Math.round(view.zoom * 100)}%
+          </button>
+          <button type="button" onClick={() => zoomBy(0.15)} title="Zoom In">
+            <ZoomIn size={12} />
+          </button>
+          <button type="button" onClick={resetView} title="Recenter">
+            <Maximize2 size={11} />
+          </button>
+        </div>
         <svg
-          width={Math.round(svgW * zoom)}
-          height={Math.round(svgH * zoom)}
-          viewBox={`0 0 ${svgW} ${svgH}`}
-          style={{ flexShrink: 0 }}
+          width="100%"
+          height="100%"
+          style={{ display: 'block', userSelect: 'none' }}
         >
+          <g transform={`translate(${view.panX + 36}, ${view.panY + 12}) scale(${view.zoom})`}>
           {/* West-side Data SPM Banks */}
           {Array.from({ length: arch.rows }).map((_, r) => {
             const y = gridY + r * (tileSize + gap);
@@ -287,6 +324,7 @@ function CgraFlowDesigner({ name, inst, spec, zoom, onUpdateInstance }) {
                   key={key}
                   transform={`translate(${x}, ${y})`}
                   style={{ cursor: 'pointer' }}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => setSelectedTile(isSelected ? null : key)}
                 >
                   <rect
@@ -340,6 +378,7 @@ function CgraFlowDesigner({ name, inst, spec, zoom, onUpdateInstance }) {
               );
             }),
           )}
+          </g>
         </svg>
       </div>
 
@@ -524,8 +563,6 @@ export default function IpDetailDesigner({
   onBack,
   onUpdateInstance,
 }) {
-  const [zoom, setZoom] = useState(1);
-  const clampZoom = (z) => Math.max(0.5, Math.min(1.8, Math.round(z * 10) / 10));
   const inst = spec.communication?.instances?.[instanceName];
   if (!inst) {
     return (
@@ -569,27 +606,9 @@ export default function IpDetailDesigner({
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div className="segmented" role="group" aria-label="Zoom Controls">
-            <button type="button" onClick={() => setZoom((z) => clampZoom(z - 0.1))} title="Zoom Out">
-              <ZoomOut size={13} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              title="Reset Zoom"
-              style={{ fontFamily: 'var(--font-mono)', minWidth: 46 }}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button type="button" onClick={() => setZoom((z) => clampZoom(z + 0.1))} title="Zoom In">
-              <ZoomIn size={13} />
-            </button>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 11.5 }}>
-            <Sliders size={12} />
-            Tune ports &amp; slots in right Inspector
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 11.5 }}>
+          <Sliders size={12} />
+          Scroll wheel to zoom · Drag background to pan · Tune ports &amp; slots in right Inspector
         </div>
       </div>
 
@@ -599,7 +618,6 @@ export default function IpDetailDesigner({
             name={instanceName}
             inst={inst}
             spec={spec}
-            zoom={zoom}
             onUpdateInstance={onUpdateInstance}
           />
         ) : inst.type === 'gemmini' ? (

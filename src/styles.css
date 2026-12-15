@@ -483,6 +483,48 @@ textarea {
   box-shadow: 0 0 0 2px #38bdf8;
 }
 
+.panzoom-viewport {
+  position: relative;
+  overflow: hidden !important;
+  padding: 0 !important;
+  display: block !important;
+  touch-action: none;
+}
+
+.canvas-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(10, 16, 27, 0.88);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.canvas-hud button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 4px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.canvas-hud button:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
 .add-ip-bar {
   display: flex;
   align-items: center;
